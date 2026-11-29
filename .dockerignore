@@ -7,4 +7,6 @@
 !migrations/**
 !infra/
 !infra/**
+!real_estate/
+!real_estate/**
 **/__pycache__

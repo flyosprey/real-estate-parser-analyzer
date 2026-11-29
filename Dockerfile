@@ -12,3 +12,5 @@ RUN uv sync --locked --no-dev
 COPY alembic.ini ./
 COPY migrations/ migrations/
 COPY infra/ infra/
+
+COPY real_estate/ real_estate/

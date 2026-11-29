@@ -1,0 +1,45 @@
+import json
+from collections.abc import Mapping
+from uuid import UUID
+
+from sqlalchemy import Engine, text
+
+# The outbox only sees jobs inserted by this statement, including under concurrent runs.
+_REGISTER_PAGE = text("""
+    WITH incoming AS (
+        SELECT source_url_key, url
+        FROM jsonb_to_recordset(CAST(:listings AS jsonb)) AS entry(source_url_key text, url text)
+    ), registered AS (
+        INSERT INTO crawl.targets AS target (source, source_url_key, url)
+        SELECT 'olx', source_url_key, url FROM incoming ORDER BY source_url_key
+        ON CONFLICT (source, source_url_key) DO UPDATE SET
+            url = CASE WHEN EXCLUDED.last_seen_at >= target.last_seen_at
+                       THEN EXCLUDED.url ELSE target.url END,
+            first_seen_at = LEAST(EXCLUDED.first_seen_at, target.first_seen_at),
+            last_seen_at = GREATEST(EXCLUDED.last_seen_at, target.last_seen_at)
+        RETURNING id
+    ), jobs AS (
+        INSERT INTO crawl.fetch_jobs (id, target_id, run_id, capture_id)
+        SELECT gen_random_uuid(), id, :run_id, gen_random_uuid()
+        FROM registered ORDER BY id
+        ON CONFLICT (target_id, run_id) DO NOTHING
+        RETURNING id
+    ), events AS (
+        SELECT gen_random_uuid() AS event_id, id AS job_id FROM jobs
+    )
+    INSERT INTO crawl.outbox (event_id, routing_key, payload)
+    SELECT event_id, 'listing.fetch',
+           jsonb_build_object('schema_version', 1, 'event_id', event_id, 'job_id', job_id)
+    FROM events
+""")
+
+
+def register_page(engine: Engine, run_id: UUID, listings: Mapping[str, str]) -> int:
+    if not listings:
+        return 0
+
+    records = [{"source_url_key": key, "url": url} for key, url in listings.items()]
+    with engine.begin() as connection:
+        return connection.execute(
+            _REGISTER_PAGE, {"run_id": run_id, "listings": json.dumps(records)}
+        ).rowcount
