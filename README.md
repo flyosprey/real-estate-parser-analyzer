@@ -90,6 +90,33 @@ uv run --locked python -m unittest discover -s tests
 
 Для інтеграційної перевірки задай `DISCOVERY_TEST_DATABASE_URL` у форматі `postgresql+psycopg://...` до окремої порожньої бази з уже застосованою міграцією. Тест створює свій набір задач і використовує тестовий обмінник RabbitMQ.
 
+## Listing Scraper
+
+Після bootstrap і Discovery запусти publisher та worker в окремих терміналах.
+
+```bash
+docker compose run --build --rm bootstrap real-estate-outbox --watch
+docker compose run --rm bootstrap real-estate-listing-scraper
+```
+
+Publisher надсилає `listing.fetch` і `bronze.ready`. Worker обробляє одну задачу за раз для OLX і резервує її в PostgreSQL. HTML або JSON із метаданими записується в `bronze` за ключем `olx/listings/<capture_id>.json.gz`. Поле `body_base64` зберігає байти тіла, а `media_urls` містить доступні посилання з метаданих Open Graph. Після запису worker в одній транзакції змінює статус на `captured` і створює `bronze.ready`.
+
+Тимчасові помилки повторюються з backoff, а повідомлення вичерпаної задачі потрапляє в `listing.fetch.dlq`. Якщо процес зупиниться після запису знімка, повторна доставка використовує той самий `capture_id` і вже збережений об’єкт. Відповіді HTTP 403, 404 і 410 мають окремі значення `outcome` у знімку.
+
+```sql
+SELECT id, status, attempts, raw_key, last_error
+FROM crawl.fetch_jobs
+ORDER BY created_at DESC
+LIMIT 20;
+```
+
+Щоб окремо перевірити, що два паралельні умовні PUT залишають один знімок на твоєму SeaweedFS mini, виконай із запущеним Compose:
+
+```bash
+SEAWEEDFS_TEST_ENDPOINT_URL=http://127.0.0.1:8333 \
+  uv run --locked --env-file .env python -m unittest discover -s tests -p test_listing_scraper.py
+```
+
 ## Наступний крок
 
-Listing Scraper забиратиме `listing.fetch`, резервуватиме задачу й зберігатиме вихідну відповідь у Bronze під стабільним `capture_id`.
+Normalizer читатиме `bronze.ready` і витягуватиме структуровані поля оголошень у Silver.

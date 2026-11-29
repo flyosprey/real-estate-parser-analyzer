@@ -10,25 +10,34 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from infra.connections import connect_broker, database_url
 from real_estate.constants import (
+    BRONZE_READY_ROUTING_KEY,
     LISTING_FETCH_ROUTING_KEY,
     OUTBOX_CONTENT_TYPE,
     OUTBOX_POLL_INTERVAL_SECONDS,
     OUTBOX_PUBLISH_TIMEOUT_SECONDS,
 )
-from real_estate.events import ListingFetch
+from real_estate.events import BronzeReady, ListingFetch
 from real_estate.repositories.outbox import OutboxRepository
 
 logger = logging.getLogger(__name__)
 
+EVENT_MODELS = {
+    LISTING_FETCH_ROUTING_KEY: ListingFetch,
+    BRONZE_READY_ROUTING_KEY: BronzeReady,
+}
+
 
 async def publish_next(
-    repository: OutboxRepository, exchange: AbstractExchange
+    repository: OutboxRepository,
+    exchange: AbstractExchange,
+    routing_key: str = LISTING_FETCH_ROUTING_KEY,
 ) -> bool:
-    async with repository.claim_next(LISTING_FETCH_ROUTING_KEY) as row:
+    event_model = EVENT_MODELS[routing_key]
+    async with repository.claim_next(routing_key) as row:
         if row is None:
             return False
 
-        event = ListingFetch.model_validate(row.payload)
+        event = event_model.model_validate(row.payload)
         if event.event_id != row.event_id:
             raise ValueError(
                 f"Outbox payload event ID does not match row {row.event_id}"
@@ -40,7 +49,7 @@ async def publish_next(
                 content_type=OUTBOX_CONTENT_TYPE,
                 delivery_mode=DeliveryMode.PERSISTENT,
             ),
-            routing_key=LISTING_FETCH_ROUTING_KEY,
+            routing_key=routing_key,
             mandatory=True,
             timeout=OUTBOX_PUBLISH_TIMEOUT_SECONDS,
         )
@@ -48,29 +57,40 @@ async def publish_next(
             raise RuntimeError(f"RabbitMQ did not acknowledge event {event.event_id}")  # noqa: TRY004
         await row.mark_published()
 
-    logger.debug("outbox_published event_id=%s job_id=%s", event.event_id, event.job_id)
+    logger.debug(
+        "outbox_published event_id=%s routing_key=%s", event.event_id, routing_key
+    )
     return True
 
 
-async def run(watch: bool) -> None:
-    engine = create_async_engine(database_url())
-    repository = OutboxRepository(engine)
+async def run(
+    repository: OutboxRepository, exchange: AbstractExchange, *, watch: bool
+) -> None:
     published = 0
+    try:
+        while True:
+            published_now = 0
+            for routing_key in EVENT_MODELS:
+                published_now += await publish_next(repository, exchange, routing_key)
+            published += published_now
+            if not published_now:
+                if not watch:
+                    break
+                await asyncio.sleep(OUTBOX_POLL_INTERVAL_SECONDS)
+    finally:
+        logger.info("outbox_published_total=%d", published)
+
+
+async def run_from_cli(watch: bool) -> None:
+    engine = create_async_engine(database_url())
     try:
         async with await connect_broker() as broker:
             channel = await broker.channel(
                 publisher_confirms=True, on_return_raises=True
             )
-            while True:
-                if await publish_next(repository, channel.default_exchange):
-                    published += 1
-                elif watch:
-                    await asyncio.sleep(OUTBOX_POLL_INTERVAL_SECONDS)
-                else:
-                    break
+            await run(OutboxRepository(engine), channel.default_exchange, watch=watch)
     finally:
         await engine.dispose()
-        logger.info("outbox_published_total=%d", published)
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -86,7 +106,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     logging.basicConfig(level=logging.INFO)
-    asyncio.run(run(args.watch))
+    asyncio.run(run_from_cli(args.watch))
 
 
 if __name__ == "__main__":

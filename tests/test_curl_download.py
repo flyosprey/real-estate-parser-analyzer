@@ -4,6 +4,8 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import Mock
 
+from curl_cffi import CurlOpt
+from curl_cffi.requests import AsyncSession
 from scrapy import Request
 from scrapy.downloadermiddlewares.httpcompression import HttpCompressionMiddleware
 from scrapy.exceptions import DownloadCancelledError
@@ -76,7 +78,10 @@ class CurlDownloadTests(unittest.IsolatedAsyncioTestCase):
     def setup_handler(self, settings: ScrapySettings) -> CurlDownloadHandler:
         self.endpoint = f"http://127.0.0.1:{self.server.server_port}"
         self.crawler = Mock(settings=Settings(settings.model_dump(by_alias=True)))
-        handler = CurlDownloadHandler(self.crawler)
+        session = AsyncSession(
+            allow_redirects=False, curl_options={CurlOpt.HTTP_CONTENT_DECODING: 0}
+        )
+        handler = CurlDownloadHandler(self.crawler, session)
         self.addAsyncCleanup(handler.close)
         return handler
 

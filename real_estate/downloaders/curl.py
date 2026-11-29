@@ -20,17 +20,22 @@ from scrapy.responsetypes import responsetypes
 
 
 class CurlDownloadHandler(BaseDownloadHandler):
-    def __init__(self, crawler: Crawler):
+    def __init__(self, crawler: Crawler, session: AsyncSession):
         super().__init__(crawler)
         self.timeout = crawler.settings.getfloat("DOWNLOAD_TIMEOUT")
         self.max_size = crawler.settings.getint("DOWNLOAD_MAXSIZE")
-        self.session = AsyncSession(
+        self.session = session
+
+    @classmethod
+    def from_crawler(cls, crawler: Crawler) -> "CurlDownloadHandler":
+        session = AsyncSession(
             impersonate="firefox",
             default_headers=True,
             allow_redirects=False,
             discard_cookies=False,
             timeout=15,
         )
+        return cls(crawler, session)
 
     async def download_request(self, request: Request) -> Response:
         max_size = request.meta.get("download_maxsize", self.max_size)

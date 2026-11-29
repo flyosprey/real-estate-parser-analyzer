@@ -1,6 +1,6 @@
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 from scrapy import Request
@@ -52,7 +52,10 @@ class DiscoveryPipelineTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.engine = Mock(dispose=AsyncMock())
         self.stats = Mock()
-        self.pipeline = DiscoveryRegistryPipeline(self.engine, self.stats)
+        self.repository = Mock(register_page=AsyncMock())
+        self.pipeline = DiscoveryRegistryPipeline(
+            self.repository, self.stats, self.engine.dispose
+        )
         self.item = DiscoveryPage(
             run_id=uuid4(),
             page_url=VINNYTSIA_HOUSES,
@@ -62,24 +65,22 @@ class DiscoveryPipelineTests(unittest.IsolatedAsyncioTestCase):
             link_count=2,
         )
 
-    @patch(
-        "real_estate.pipelines.discovery.DiscoveryRepository.register_page",
-        return_value=1,
-    )
-    async def test_registers_page_and_counts_committed_jobs(self, register_page):
+    async def test_registers_page_and_counts_committed_jobs(self):
+        self.repository.register_page.return_value = 1
         self.assertIs(await self.pipeline.process_item(self.item), self.item)
-        register_page.assert_awaited_once_with(self.item.run_id, self.item.listings)
+        self.repository.register_page.assert_awaited_once_with(
+            self.item.run_id, self.item.listings
+        )
         self.stats.inc_value.assert_any_call(DISCOVERY_JOBS_STAT, 1)
         self.stats.inc_value.assert_any_call(DISCOVERY_DUPLICATES_STAT, 1)
         await self.pipeline.close_spider()
         self.engine.dispose.assert_awaited_once_with()
 
-    @patch(
-        "real_estate.pipelines.discovery.DiscoveryRepository.register_page",
-        side_effect=RuntimeError("write failed"),
-    )
-    async def test_records_failed_write_without_counting_jobs(self, register_page):
+    async def test_records_failed_write_without_counting_jobs(self):
+        self.repository.register_page.side_effect = RuntimeError("write failed")
         with self.assertRaisesRegex(RuntimeError, "write failed"):
             await self.pipeline.process_item(self.item)
-        register_page.assert_awaited_once_with(self.item.run_id, self.item.listings)
+        self.repository.register_page.assert_awaited_once_with(
+            self.item.run_id, self.item.listings
+        )
         self.stats.inc_value.assert_called_once_with(DISCOVERY_PERSISTENCE_ERRORS_STAT)
