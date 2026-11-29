@@ -17,6 +17,7 @@ OLX_NEXT_PAGE_SELECTOR = (
     '[data-testid="pagination-forward"]::attr(href), a[rel="next"]::attr(href)'
 )
 
+DISCOVERY_DOWNLOAD_MAXSIZE_BYTES = 8 * 1024 * 1024
 CURL_DOWNLOAD_HANDLER = "real_estate.curl_download.CurlDownloadHandler"
 OLX_DISCOVERY_SPIDER_NAME = "olx_discovery"
 DISCOVERY_FIRST_PAGE = 1
