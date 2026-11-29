@@ -1,0 +1,49 @@
+import re
+from types import MappingProxyType
+from typing import Literal
+
+OLX_SOURCE = "olx"
+OLX_DOMAIN = "olx.ua"
+OLX_CANONICAL_HOST = "www.olx.ua"
+OLX_CANONICAL_SCHEME = "https"
+OLX_ALLOWED_HOSTS = frozenset({OLX_DOMAIN, OLX_CANONICAL_HOST})
+OLX_ALLOWED_SCHEMES = frozenset({"http", OLX_CANONICAL_SCHEME})
+OLX_HOUSE_SALES_PATH = "/nedvizhimost/doma/prodazha-domov/"
+VINNYTSIA_HOUSES = (
+    f"{OLX_CANONICAL_SCHEME}://{OLX_CANONICAL_HOST}/uk{OLX_HOUSE_SALES_PATH}vinnitsa/"
+)
+OLX_LISTING_PATH = re.compile(r"/d/(?:uk/)?obyavlenie/[^/]+-(ID[0-9A-Za-z]+)\.html/?$")
+OLX_LISTING_LINKS_XPATH = '//a[contains(@href, "/obyavlenie/")]/@href'
+OLX_NEXT_PAGE_SELECTOR = (
+    '[data-testid="pagination-forward"]::attr(href), a[rel="next"]::attr(href)'
+)
+
+OLX_DISCOVERY_SPIDER_NAME = "olx_discovery"
+DISCOVERY_FIRST_PAGE = 1
+DISCOVERY_DEFAULT_MAX_PAGES = 3
+DISCOVERY_SETTINGS = MappingProxyType(
+    {
+        "ROBOTSTXT_OBEY": True,
+        "CONCURRENT_REQUESTS_PER_DOMAIN": 1,
+        "DOWNLOAD_DELAY": 1,
+        "DOWNLOAD_TIMEOUT": 25,
+        "RETRY_TIMES": 2,
+        "TELNETCONSOLE_ENABLED": False,
+        "REMOTE_CONTROL_ENABLED": False,
+        "LOG_LEVEL": "INFO",
+    }
+)
+DISCOVERY_PAGES_STAT = "discovery/pages"
+DISCOVERY_LINKS_STAT = "discovery/links"
+DISCOVERY_JOBS_STAT = "discovery/jobs"
+DISCOVERY_REQUEST_ERRORS_STAT = "discovery/request_errors"
+SCRAPY_SPIDER_EXCEPTIONS_STAT = "spider_exceptions/count"
+SCRAPY_FINISH_REASON_STAT = "finish_reason"
+SCRAPY_FINISHED_REASON = "finished"
+
+LISTING_FETCH_ROUTING_KEY = "listing.fetch"
+ListingFetchSchemaVersion = Literal[1]
+LISTING_FETCH_SCHEMA_VERSION: ListingFetchSchemaVersion = 1
+OUTBOX_CONTENT_TYPE = "application/json"
+OUTBOX_PUBLISH_TIMEOUT_SECONDS = 10
+OUTBOX_POLL_INTERVAL_SECONDS = 1

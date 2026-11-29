@@ -5,7 +5,8 @@ from uuid import uuid4
 
 from scrapy.http import HtmlResponse
 
-from real_estate.discovery import VINNYTSIA_HOUSES, OlxDiscoverySpider, listing_links
+from real_estate.constants import VINNYTSIA_HOUSES
+from real_estate.discovery import OlxDiscoverySpider, listing_links
 
 
 class DiscoveryTests(unittest.TestCase):

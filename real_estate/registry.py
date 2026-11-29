@@ -4,6 +4,12 @@ from uuid import UUID
 
 from sqlalchemy import Engine, text
 
+from real_estate.constants import (
+    LISTING_FETCH_ROUTING_KEY,
+    LISTING_FETCH_SCHEMA_VERSION,
+    OLX_SOURCE,
+)
+
 # The outbox only sees jobs inserted by this statement, including under concurrent runs.
 _REGISTER_PAGE = text("""
     WITH incoming AS (
@@ -11,7 +17,7 @@ _REGISTER_PAGE = text("""
         FROM jsonb_to_recordset(CAST(:listings AS jsonb)) AS entry(source_url_key text, url text)
     ), registered AS (
         INSERT INTO crawl.targets AS target (source, source_url_key, url)
-        SELECT 'olx', source_url_key, url FROM incoming ORDER BY source_url_key
+        SELECT CAST(:source AS text), source_url_key, url FROM incoming ORDER BY source_url_key
         ON CONFLICT (source, source_url_key) DO UPDATE SET
             url = CASE WHEN EXCLUDED.last_seen_at >= target.last_seen_at
                        THEN EXCLUDED.url ELSE target.url END,
@@ -28,8 +34,8 @@ _REGISTER_PAGE = text("""
         SELECT gen_random_uuid() AS event_id, id AS job_id FROM jobs
     )
     INSERT INTO crawl.outbox (event_id, routing_key, payload)
-    SELECT event_id, 'listing.fetch',
-           jsonb_build_object('schema_version', 1, 'event_id', event_id, 'job_id', job_id)
+    SELECT event_id, :routing_key,
+           jsonb_build_object('schema_version', CAST(:schema_version AS integer), 'event_id', event_id, 'job_id', job_id)
     FROM events
 """)
 
@@ -41,5 +47,12 @@ def register_page(engine: Engine, run_id: UUID, listings: Mapping[str, str]) -> 
     records = [{"source_url_key": key, "url": url} for key, url in listings.items()]
     with engine.begin() as connection:
         return connection.execute(
-            _REGISTER_PAGE, {"run_id": run_id, "listings": json.dumps(records)}
+            _REGISTER_PAGE,
+            {
+                "run_id": run_id,
+                "listings": json.dumps(records),
+                "source": OLX_SOURCE,
+                "routing_key": LISTING_FETCH_ROUTING_KEY,
+                "schema_version": LISTING_FETCH_SCHEMA_VERSION,
+            },
         ).rowcount
