@@ -12,6 +12,8 @@ from pydantic import (
 from real_estate.constants import (
     CURL_DOWNLOAD_HANDLER,
     DISCOVERY_DOWNLOAD_MAXSIZE_BYTES,
+    DISCOVERY_REGISTRY_PIPELINE,
+    DISCOVERY_REGISTRY_PIPELINE_PRIORITY,
 )
 
 
@@ -26,6 +28,11 @@ class ScrapySettings(BaseModel):
 
     download_handlers: dict[str, str] = Field(
         default_factory=lambda: dict.fromkeys(("http", "https"), CURL_DOWNLOAD_HANDLER)
+    )
+    item_pipelines: dict[str, int] = Field(
+        default_factory=lambda: {
+            DISCOVERY_REGISTRY_PIPELINE: DISCOVERY_REGISTRY_PIPELINE_PRIORITY
+        }
     )
     robotstxt_obey: bool = True
     concurrent_requests_per_domain: PositiveInt = 1

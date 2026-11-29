@@ -7,16 +7,16 @@ from uuid import UUID, uuid4
 from scrapy import Request, Spider
 from scrapy.crawler import CrawlerProcess
 from scrapy.http import HtmlResponse
-from sqlalchemy import Engine, create_engine
 from twisted.python.failure import Failure
 
-from infra.connections import database_url
 from real_estate.constants import (
     DISCOVERY_DEFAULT_MAX_PAGES,
+    DISCOVERY_DUPLICATES_STAT,
     DISCOVERY_FIRST_PAGE,
     DISCOVERY_JOBS_STAT,
     DISCOVERY_LINKS_STAT,
     DISCOVERY_PAGES_STAT,
+    DISCOVERY_PERSISTENCE_ERRORS_STAT,
     DISCOVERY_REQUEST_ERRORS_STAT,
     OLX_ALLOWED_HOSTS,
     OLX_ALLOWED_SCHEMES,
@@ -34,7 +34,7 @@ from real_estate.constants import (
     SCRAPY_SPIDER_EXCEPTIONS_STAT,
     VINNYTSIA_HOUSES,
 )
-from real_estate.registry import register_page
+from real_estate.items import DiscoveryPage
 from real_estate.scrapy_settings import ScrapySettings
 
 logger = logging.getLogger(__name__)
@@ -73,12 +73,11 @@ class OlxDiscoverySpider(Spider):
     name = OLX_DISCOVERY_SPIDER_NAME
     allowed_domains = (OLX_DOMAIN,)
 
-    def __init__(self, urls: list[str], max_pages: int, run_id: UUID, engine: Engine):
+    def __init__(self, urls: list[str], max_pages: int, run_id: UUID):
         super().__init__()
         self.urls = urls
         self.max_pages = max_pages
         self.run_id = run_id
-        self.engine = engine
 
     async def start(self):
         for url in self.urls:
@@ -89,17 +88,24 @@ class OlxDiscoverySpider(Spider):
                 cb_kwargs={"page": DISCOVERY_FIRST_PAGE},
             )
 
-    def parse(self, response: HtmlResponse, page: int = DISCOVERY_FIRST_PAGE):
+    def parse(
+        self, response: HtmlResponse, page: int = DISCOVERY_FIRST_PAGE
+    ) -> Iterator[DiscoveryPage | Request]:
         stats = self.crawler.stats
         listings: dict[str, str] = {}
         links = list(listing_links(response))
         for key, url in links:
             listings.setdefault(key, url)
 
-        new_jobs = register_page(self.engine, self.run_id, listings)
         stats.inc_value(DISCOVERY_PAGES_STAT)
         stats.inc_value(DISCOVERY_LINKS_STAT, len(links))
-        stats.inc_value(DISCOVERY_JOBS_STAT, new_jobs)
+        if listings:
+            yield DiscoveryPage(
+                run_id=self.run_id,
+                page_url=response.url,
+                listings=listings,
+                link_count=len(links),
+            )
         if page < self.max_pages and (
             next_href := response.css(OLX_NEXT_PAGE_SELECTOR).get()
         ):
@@ -160,7 +166,6 @@ def main() -> int:
     run_id = args.run_id or uuid4()
     process = CrawlerProcess(settings=ScrapySettings().model_dump(by_alias=True))
     crawler = process.create_crawler(OlxDiscoverySpider)
-    engine = create_engine(database_url())
     logger.info(
         "discovery_started run_id=%s source=%s urls=%s max_pages=%d",
         run_id,
@@ -175,24 +180,20 @@ def main() -> int:
         startup_failed = True
         logger.error("discovery_start_failed run_id=%s error=%s", run_id, failure.value)
 
-    try:
-        process.crawl(
-            crawler,
-            urls=args.urls,
-            max_pages=args.max_pages,
-            run_id=run_id,
-            engine=engine,
-        ).addErrback(failed)
-        process.start()
-    finally:
-        engine.dispose()
+    process.crawl(
+        crawler, urls=args.urls, max_pages=args.max_pages, run_id=run_id
+    ).addErrback(failed)
+    process.start()
 
     stats = crawler.stats.get_stats() if crawler.stats else {}
     pages = stats.get(DISCOVERY_PAGES_STAT, 0)
     links = stats.get(DISCOVERY_LINKS_STAT, 0)
     jobs = stats.get(DISCOVERY_JOBS_STAT, 0)
-    errors = stats.get(DISCOVERY_REQUEST_ERRORS_STAT, 0) + stats.get(
-        SCRAPY_SPIDER_EXCEPTIONS_STAT, 0
+    duplicates = stats.get(DISCOVERY_DUPLICATES_STAT, 0)
+    errors = (
+        stats.get(DISCOVERY_REQUEST_ERRORS_STAT, 0)
+        + stats.get(SCRAPY_SPIDER_EXCEPTIONS_STAT, 0)
+        + stats.get(DISCOVERY_PERSISTENCE_ERRORS_STAT, 0)
     )
     logger.info(
         "discovery_finished run_id=%s source=%s pages=%d links=%d jobs=%d duplicates=%d errors=%d",
@@ -201,7 +202,7 @@ def main() -> int:
         pages,
         links,
         jobs,
-        links - jobs,
+        duplicates,
         errors,
     )
     return int(
