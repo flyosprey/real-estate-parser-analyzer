@@ -18,13 +18,24 @@ OLX_NEXT_PAGE_SELECTOR = (
 )
 
 DISCOVERY_DOWNLOAD_MAXSIZE_BYTES = 8 * 1024 * 1024
-CURL_DOWNLOAD_HANDLER = "real_estate.curl_download.CurlDownloadHandler"
+SCRAPY_BOT_NAME = "real_estate"
+SCRAPY_SETTINGS_MODULE = "real_estate.settings"
+SCRAPY_SPIDER_MODULE = "real_estate.spiders"
+CURL_DOWNLOAD_HANDLER = "real_estate.downloaders.curl.CurlDownloadHandler"
+DISCOVERY_REGISTRY_PIPELINE = (
+    "real_estate.pipelines.discovery.DiscoveryRegistryPipeline"
+)
+DISCOVERY_REGISTRY_PIPELINE_PRIORITY = 300
+DISCOVERY_SUMMARY_EXTENSION = "real_estate.extensions.discovery.DiscoverySummary"
+DISCOVERY_SUMMARY_EXTENSION_PRIORITY = 500
 OLX_DISCOVERY_SPIDER_NAME = "olx_discovery"
 DISCOVERY_FIRST_PAGE = 1
 DISCOVERY_DEFAULT_MAX_PAGES = 3
 DISCOVERY_PAGES_STAT = "discovery/pages"
 DISCOVERY_LINKS_STAT = "discovery/links"
 DISCOVERY_JOBS_STAT = "discovery/jobs"
+DISCOVERY_DUPLICATES_STAT = "discovery/duplicates"
+DISCOVERY_PERSISTENCE_ERRORS_STAT = "discovery/persistence_errors"
 DISCOVERY_REQUEST_ERRORS_STAT = "discovery/request_errors"
 SCRAPY_SPIDER_EXCEPTIONS_STAT = "spider_exceptions/count"
 SCRAPY_FINISH_REASON_STAT = "finish_reason"

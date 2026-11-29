@@ -12,6 +12,10 @@ from pydantic import (
 from real_estate.constants import (
     CURL_DOWNLOAD_HANDLER,
     DISCOVERY_DOWNLOAD_MAXSIZE_BYTES,
+    DISCOVERY_REGISTRY_PIPELINE,
+    DISCOVERY_REGISTRY_PIPELINE_PRIORITY,
+    DISCOVERY_SUMMARY_EXTENSION,
+    DISCOVERY_SUMMARY_EXTENSION_PRIORITY,
 )
 
 
@@ -36,3 +40,18 @@ class ScrapySettings(BaseModel):
     telnetconsole_enabled: bool = False
     remote_control_enabled: bool = False
     log_level: Literal["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"] = "INFO"
+
+
+class DiscoverySettings(BaseModel):
+    model_config = ScrapySettings.model_config
+
+    item_pipelines: dict[str, int] = Field(
+        default_factory=lambda: {
+            DISCOVERY_REGISTRY_PIPELINE: DISCOVERY_REGISTRY_PIPELINE_PRIORITY
+        }
+    )
+    extensions: dict[str, int] = Field(
+        default_factory=lambda: {
+            DISCOVERY_SUMMARY_EXTENSION: DISCOVERY_SUMMARY_EXTENSION_PRIORITY
+        }
+    )

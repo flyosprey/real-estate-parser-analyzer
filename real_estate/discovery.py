@@ -1,130 +1,31 @@
 import argparse
 import logging
-from collections.abc import Iterator, Sequence
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from collections.abc import Sequence
+from os import environ
 from uuid import UUID, uuid4
 
-from scrapy import Request, Spider
 from scrapy.crawler import CrawlerProcess
-from scrapy.http import HtmlResponse
-from sqlalchemy import Engine, create_engine
+from scrapy.utils.project import get_project_settings
 from twisted.python.failure import Failure
 
-from infra.connections import database_url
 from real_estate.constants import (
     DISCOVERY_DEFAULT_MAX_PAGES,
     DISCOVERY_FIRST_PAGE,
-    DISCOVERY_JOBS_STAT,
-    DISCOVERY_LINKS_STAT,
     DISCOVERY_PAGES_STAT,
-    DISCOVERY_REQUEST_ERRORS_STAT,
-    OLX_ALLOWED_HOSTS,
-    OLX_ALLOWED_SCHEMES,
-    OLX_CANONICAL_HOST,
-    OLX_CANONICAL_SCHEME,
-    OLX_DISCOVERY_SPIDER_NAME,
-    OLX_DOMAIN,
-    OLX_HOUSE_SALES_PATH,
-    OLX_LISTING_LINKS_XPATH,
-    OLX_LISTING_PATH,
-    OLX_NEXT_PAGE_SELECTOR,
-    OLX_SOURCE,
     SCRAPY_FINISH_REASON_STAT,
     SCRAPY_FINISHED_REASON,
-    SCRAPY_SPIDER_EXCEPTIONS_STAT,
-    VINNYTSIA_HOUSES,
+    SCRAPY_SETTINGS_MODULE,
 )
-from real_estate.registry import register_page
-from real_estate.scrapy_settings import ScrapySettings
+from real_estate.extensions.discovery import discovery_errors
+from real_estate.spiders.olx_discovery import (
+    OlxDiscoverySpider,
+    listing_links,
+    normalize_discovery_urls,
+)
 
 logger = logging.getLogger(__name__)
 
-
-def olx_url(url: str) -> bool:
-    try:
-        parsed = urlsplit(url)
-    except ValueError:
-        return False
-    return (
-        parsed.scheme in OLX_ALLOWED_SCHEMES
-        and parsed.netloc.lower() in OLX_ALLOWED_HOSTS
-    )
-
-
-def listing_links(response: HtmlResponse) -> Iterator[tuple[str, str]]:
-    for href in response.xpath(OLX_LISTING_LINKS_XPATH).getall():
-        try:
-            url = urlsplit(urljoin(response.url, href))
-        except ValueError:
-            continue
-        match = OLX_LISTING_PATH.fullmatch(url.path)
-        if (
-            match
-            and url.scheme in OLX_ALLOWED_SCHEMES
-            and url.netloc.lower() in OLX_ALLOWED_HOSTS
-        ):
-            canonical = urlunsplit(
-                (OLX_CANONICAL_SCHEME, OLX_CANONICAL_HOST, url.path.rstrip("/"), "", "")
-            )
-            yield match[1], canonical
-
-
-class OlxDiscoverySpider(Spider):
-    name = OLX_DISCOVERY_SPIDER_NAME
-    allowed_domains = (OLX_DOMAIN,)
-
-    def __init__(self, urls: list[str], max_pages: int, run_id: UUID, engine: Engine):
-        super().__init__()
-        self.urls = urls
-        self.max_pages = max_pages
-        self.run_id = run_id
-        self.engine = engine
-
-    async def start(self):
-        for url in self.urls:
-            yield Request(
-                url,
-                callback=self.parse,
-                errback=self.page_error,
-                cb_kwargs={"page": DISCOVERY_FIRST_PAGE},
-            )
-
-    def parse(self, response: HtmlResponse, page: int = DISCOVERY_FIRST_PAGE):
-        stats = self.crawler.stats
-        listings: dict[str, str] = {}
-        links = list(listing_links(response))
-        for key, url in links:
-            listings.setdefault(key, url)
-
-        new_jobs = register_page(self.engine, self.run_id, listings)
-        stats.inc_value(DISCOVERY_PAGES_STAT)
-        stats.inc_value(DISCOVERY_LINKS_STAT, len(links))
-        stats.inc_value(DISCOVERY_JOBS_STAT, new_jobs)
-        if page < self.max_pages and (
-            next_href := response.css(OLX_NEXT_PAGE_SELECTOR).get()
-        ):
-            next_url = response.urljoin(next_href)
-            if (
-                olx_url(next_url)
-                and urlsplit(next_url).path == urlsplit(response.url).path
-            ):
-                yield Request(
-                    next_url,
-                    callback=self.parse,
-                    errback=self.page_error,
-                    cb_kwargs={"page": page + 1},
-                )
-
-    def page_error(self, failure: Failure) -> None:
-        self.crawler.stats.inc_value(DISCOVERY_REQUEST_ERRORS_STAT)
-        response = getattr(failure.value, "response", None)
-        self.logger.error(
-            "run_id=%s page=%s status=%s error=%s",
-            self.run_id,
-            failure.request.url,
-            getattr(response, "status", None),
-            failure.value,
-        )
+__all__ = ["OlxDiscoverySpider", "listing_links", "main", "parse_args"]
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -147,27 +48,21 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--run-id", type=UUID, help="Reuse this ID to retry a previous run."
     )
     args = parser.parse_args(argv)
-    args.urls = list(dict.fromkeys(args.urls or [VINNYTSIA_HOUSES]))
-    if args.max_pages < DISCOVERY_FIRST_PAGE or not all(
-        olx_url(url) and OLX_HOUSE_SALES_PATH in urlsplit(url).path for url in args.urls
-    ):
-        parser.error("use OLX results URLs and --max-pages of at least 1")
+    try:
+        args.urls = normalize_discovery_urls(args.urls)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.max_pages < DISCOVERY_FIRST_PAGE:
+        parser.error("--max-pages must be at least 1")
     return args
 
 
 def main() -> int:
     args = parse_args()
     run_id = args.run_id or uuid4()
-    process = CrawlerProcess(settings=ScrapySettings().model_dump(by_alias=True))
+    environ.setdefault("SCRAPY_SETTINGS_MODULE", SCRAPY_SETTINGS_MODULE)
+    process = CrawlerProcess(settings=get_project_settings())
     crawler = process.create_crawler(OlxDiscoverySpider)
-    engine = create_engine(database_url())
-    logger.info(
-        "discovery_started run_id=%s source=%s urls=%s max_pages=%d",
-        run_id,
-        OLX_SOURCE,
-        args.urls,
-        args.max_pages,
-    )
     startup_failed = False
 
     def failed(failure: Failure) -> None:
@@ -175,40 +70,17 @@ def main() -> int:
         startup_failed = True
         logger.error("discovery_start_failed run_id=%s error=%s", run_id, failure.value)
 
-    try:
-        process.crawl(
-            crawler,
-            urls=args.urls,
-            max_pages=args.max_pages,
-            run_id=run_id,
-            engine=engine,
-        ).addErrback(failed)
-        process.start()
-    finally:
-        engine.dispose()
+    process.crawl(
+        crawler, urls=args.urls, max_pages=args.max_pages, run_id=run_id
+    ).addErrback(failed)
+    process.start()
 
     stats = crawler.stats.get_stats() if crawler.stats else {}
-    pages = stats.get(DISCOVERY_PAGES_STAT, 0)
-    links = stats.get(DISCOVERY_LINKS_STAT, 0)
-    jobs = stats.get(DISCOVERY_JOBS_STAT, 0)
-    errors = stats.get(DISCOVERY_REQUEST_ERRORS_STAT, 0) + stats.get(
-        SCRAPY_SPIDER_EXCEPTIONS_STAT, 0
-    )
-    logger.info(
-        "discovery_finished run_id=%s source=%s pages=%d links=%d jobs=%d duplicates=%d errors=%d",
-        run_id,
-        OLX_SOURCE,
-        pages,
-        links,
-        jobs,
-        links - jobs,
-        errors,
-    )
     return int(
         startup_failed
-        or errors > 0
+        or discovery_errors(stats) > 0
         or stats.get(SCRAPY_FINISH_REASON_STAT) != SCRAPY_FINISHED_REASON
-        or pages == 0
+        or stats.get(DISCOVERY_PAGES_STAT, 0) == 0
     )
 
 

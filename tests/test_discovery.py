@@ -3,10 +3,18 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from scrapy import Request
 from scrapy.http import HtmlResponse
 
-from real_estate.constants import VINNYTSIA_HOUSES
-from real_estate.discovery import OlxDiscoverySpider, listing_links
+from real_estate.constants import (
+    DISCOVERY_DUPLICATES_STAT,
+    DISCOVERY_JOBS_STAT,
+    DISCOVERY_PERSISTENCE_ERRORS_STAT,
+    VINNYTSIA_HOUSES,
+)
+from real_estate.items import DiscoveryPage
+from real_estate.pipelines.discovery import DiscoveryRegistryPipeline
+from real_estate.spiders.olx_discovery import OlxDiscoverySpider, listing_links
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -24,16 +32,55 @@ class DiscoveryTests(unittest.TestCase):
             links[-1][1], "https://www.olx.ua/d/uk/obyavlenie/dupleks-IDZX8L1.html"
         )
 
-    @patch("real_estate.discovery.register_page", return_value=2)
-    def test_writes_one_page_batch_and_respects_page_limit(self, register_page):
+    def test_emits_one_page_item_and_respects_page_limit(self):
         run_id = uuid4()
-        engine = Mock()
-        spider = OlxDiscoverySpider([VINNYTSIA_HOUSES], 2, run_id, engine)
+        spider = OlxDiscoverySpider([VINNYTSIA_HOUSES], 2, run_id)
         spider.crawler = Mock()
-        (next_request,) = spider.parse(self.response)
+        item, next_request = spider.parse(self.response)
+        self.assertIsInstance(item, DiscoveryPage)
+        self.assertEqual(item.run_id, run_id)
+        self.assertEqual(item.page_url, VINNYTSIA_HOUSES)
+        self.assertEqual(item.link_count, 3)
+        self.assertEqual(set(item.listings), {"ID11c14p", "IDZX8L1"})
+        self.assertIsInstance(next_request, Request)
         self.assertEqual(next_request.url, f"{VINNYTSIA_HOUSES}?page=2")
         self.assertEqual(next_request.cb_kwargs, {"page": 2})
-        self.assertEqual(list(spider.parse(self.response, page=2)), [])
-        args = register_page.call_args.args
-        self.assertEqual(args[:2], (engine, run_id))
-        self.assertEqual(set(args[2]), {"ID11c14p", "IDZX8L1"})
+        self.assertEqual(list(spider.parse(self.response, page=2)), [item])
+
+
+class DiscoveryPipelineTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.engine = Mock()
+        self.stats = Mock()
+        self.pipeline = DiscoveryRegistryPipeline(self.engine, self.stats)
+        self.item = DiscoveryPage(
+            run_id=uuid4(),
+            page_url=VINNYTSIA_HOUSES,
+            listings={
+                "ID11c14p": "https://www.olx.ua/d/uk/obyavlenie/budynok-ID11c14p.html"
+            },
+            link_count=2,
+        )
+
+    @patch("real_estate.pipelines.discovery.register_page", return_value=1)
+    async def test_registers_page_and_counts_committed_jobs(self, register_page):
+        self.assertIs(await self.pipeline.process_item(self.item), self.item)
+        register_page.assert_called_once_with(
+            self.engine, self.item.run_id, self.item.listings
+        )
+        self.stats.inc_value.assert_any_call(DISCOVERY_JOBS_STAT, 1)
+        self.stats.inc_value.assert_any_call(DISCOVERY_DUPLICATES_STAT, 1)
+        await self.pipeline.close_spider()
+        self.engine.dispose.assert_called_once_with()
+
+    @patch(
+        "real_estate.pipelines.discovery.register_page",
+        side_effect=RuntimeError("write failed"),
+    )
+    async def test_records_failed_write_without_counting_jobs(self, register_page):
+        with self.assertRaisesRegex(RuntimeError, "write failed"):
+            await self.pipeline.process_item(self.item)
+        register_page.assert_called_once_with(
+            self.engine, self.item.run_id, self.item.listings
+        )
+        self.stats.inc_value.assert_called_once_with(DISCOVERY_PERSISTENCE_ERRORS_STAT)

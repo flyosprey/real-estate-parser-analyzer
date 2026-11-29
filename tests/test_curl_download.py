@@ -10,7 +10,7 @@ from scrapy.exceptions import DownloadCancelledError
 from scrapy.http import HtmlResponse
 from scrapy.settings import Settings
 
-from real_estate.curl_download import CurlDownloadHandler
+from real_estate.downloaders.curl import CurlDownloadHandler
 from real_estate.scrapy_settings import ScrapySettings
 
 TEST_BODY = b"x" * 4096
