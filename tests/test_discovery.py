@@ -1,6 +1,6 @@
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 from scrapy import Request
@@ -50,7 +50,7 @@ class DiscoveryTests(unittest.TestCase):
 
 class DiscoveryPipelineTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.engine = Mock()
+        self.engine = Mock(dispose=AsyncMock())
         self.stats = Mock()
         self.pipeline = DiscoveryRegistryPipeline(self.engine, self.stats)
         self.item = DiscoveryPage(
@@ -65,13 +65,13 @@ class DiscoveryPipelineTests(unittest.IsolatedAsyncioTestCase):
     @patch("real_estate.pipelines.discovery.register_page", return_value=1)
     async def test_registers_page_and_counts_committed_jobs(self, register_page):
         self.assertIs(await self.pipeline.process_item(self.item), self.item)
-        register_page.assert_called_once_with(
+        register_page.assert_awaited_once_with(
             self.engine, self.item.run_id, self.item.listings
         )
         self.stats.inc_value.assert_any_call(DISCOVERY_JOBS_STAT, 1)
         self.stats.inc_value.assert_any_call(DISCOVERY_DUPLICATES_STAT, 1)
         await self.pipeline.close_spider()
-        self.engine.dispose.assert_called_once_with()
+        self.engine.dispose.assert_awaited_once_with()
 
     @patch(
         "real_estate.pipelines.discovery.register_page",
@@ -80,7 +80,7 @@ class DiscoveryPipelineTests(unittest.IsolatedAsyncioTestCase):
     async def test_records_failed_write_without_counting_jobs(self, register_page):
         with self.assertRaisesRegex(RuntimeError, "write failed"):
             await self.pipeline.process_item(self.item)
-        register_page.assert_called_once_with(
+        register_page.assert_awaited_once_with(
             self.engine, self.item.run_id, self.item.listings
         )
         self.stats.inc_value.assert_called_once_with(DISCOVERY_PERSISTENCE_ERRORS_STAT)
