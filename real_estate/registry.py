@@ -2,7 +2,8 @@ import json
 from collections.abc import Mapping
 from uuid import UUID
 
-from sqlalchemy import Engine, text
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from real_estate.constants import (
     LISTING_FETCH_ROUTING_KEY,
@@ -40,13 +41,15 @@ _REGISTER_PAGE = text("""
 """)
 
 
-def register_page(engine: Engine, run_id: UUID, listings: Mapping[str, str]) -> int:
+async def register_page(
+    engine: AsyncEngine, run_id: UUID, listings: Mapping[str, str]
+) -> int:
     if not listings:
         return 0
 
     records = [{"source_url_key": key, "url": url} for key, url in listings.items()]
-    with engine.begin() as connection:
-        return connection.execute(
+    async with engine.begin() as connection:
+        result = await connection.execute(
             _REGISTER_PAGE,
             {
                 "run_id": run_id,
@@ -55,4 +58,5 @@ def register_page(engine: Engine, run_id: UUID, listings: Mapping[str, str]) -> 
                 "routing_key": LISTING_FETCH_ROUTING_KEY,
                 "schema_version": LISTING_FETCH_SCHEMA_VERSION,
             },
-        ).rowcount
+        )
+    return result.rowcount
