@@ -1,5 +1,4 @@
 import re
-from types import MappingProxyType
 from typing import Literal
 
 OLX_SOURCE = "olx"
@@ -21,18 +20,6 @@ OLX_NEXT_PAGE_SELECTOR = (
 OLX_DISCOVERY_SPIDER_NAME = "olx_discovery"
 DISCOVERY_FIRST_PAGE = 1
 DISCOVERY_DEFAULT_MAX_PAGES = 3
-DISCOVERY_SETTINGS = MappingProxyType(
-    {
-        "ROBOTSTXT_OBEY": True,
-        "CONCURRENT_REQUESTS_PER_DOMAIN": 1,
-        "DOWNLOAD_DELAY": 1,
-        "DOWNLOAD_TIMEOUT": 25,
-        "RETRY_TIMES": 2,
-        "TELNETCONSOLE_ENABLED": False,
-        "REMOTE_CONTROL_ENABLED": False,
-        "LOG_LEVEL": "INFO",
-    }
-)
 DISCOVERY_PAGES_STAT = "discovery/pages"
 DISCOVERY_LINKS_STAT = "discovery/links"
 DISCOVERY_JOBS_STAT = "discovery/jobs"

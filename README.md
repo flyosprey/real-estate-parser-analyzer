@@ -49,15 +49,24 @@ Bootstrap запускає `alembic upgrade head`, оголошує довгов
 Після запуску інфраструктури й bootstrap збери до трьох сторінок видачі про продаж будинків у Вінниці, а потім відправ накопичені outbox-події в RabbitMQ.
 
 ```bash
-docker compose run --build --rm bootstrap python -m real_estate.discovery --max-pages 3
-docker compose run --rm bootstrap python -m real_estate.outbox
+docker compose run --build --rm bootstrap real-estate-discovery --max-pages 3
+docker compose run --rm bootstrap real-estate-outbox
+```
+
+Параметри Scrapy зібрані в моделі `ScrapySettings` у `real_estate/scrapy_settings.py`. Там задаються затримка між запитами, таймаут, кількість повторних спроб та інші дефолти.
+
+Якщо запускаєш скрипти з хоста, `uv` встановить ті самі команди. Запусти інфраструктуру через Compose і застосуй bootstrap, скопіюй `.env.example` у `.env` та підстав актуальні значення, якщо змінював паролі або порти.
+
+```bash
+uv run --locked --env-file .env real-estate-discovery --max-pages 3
+uv run --locked --env-file .env real-estate-outbox
 ```
 
 Для додаткових населених пунктів передай `--url` для кожної видачі OLX. Якщо передано хоча б один `--url`, використовуються лише передані видачі. Параметр `--max-pages` застосовується окремо до кожної видачі. За замовчуванням використовується [видача Вінниці](https://www.olx.ua/uk/nedvizhimost/doma/prodazha-domov/vinnitsa/). Discovery збирає всі типи будинків і не визначає відстань за назвою видачі.
 
 Discovery виводить `run_id` на початку запуску. Передай його через `--run-id`, щоб повторити перерваний запуск без дублювання задач. Кожна успішна сторінка комітиться окремо. Новий запуск без явного ID створює нові задачі для повторного збору. Підсумок містить кількість сторінок, посилань, задач, дублів і помилок.
 
-Publisher за замовчуванням обробляє поточний backlog. Параметр `--watch` залишає його працювати з секундним інтервалом очікування при порожній черзі. Публікація використовує стабільний `event_id`, персистентні повідомлення й підтвердження RabbitMQ. Втрата підтвердження або збій після підтвердження й до коміту може спричинити повторну доставку того самого `event_id`.
+Publisher за замовчуванням обробляє поточний backlog. Команда `docker compose run --rm bootstrap real-estate-outbox --watch` залишає його працювати з секундним інтервалом очікування при порожній черзі. Публікація використовує стабільний `event_id`, персистентні повідомлення й підтвердження RabbitMQ. Втрата підтвердження або збій після підтвердження й до коміту може спричинити повторну доставку того самого `event_id`.
 
 ```bash
 uv run --locked python -m unittest discover -s tests

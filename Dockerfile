@@ -7,10 +7,10 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1
 
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev
+RUN uv sync --locked --no-dev --no-install-project
 
 COPY alembic.ini ./
 COPY migrations/ migrations/
 COPY infra/ infra/
-
 COPY real_estate/ real_estate/
+RUN uv sync --locked --no-dev --no-editable

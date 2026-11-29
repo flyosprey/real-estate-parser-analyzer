@@ -22,7 +22,7 @@ async def connect_broker() -> aio_pika.abc.AbstractConnection:
         host=environ.get("RABBITMQ_HOST", "127.0.0.1"),
         port=int(environ.get("RABBITMQ_PORT", "5672")),
         login=environ.get("RABBITMQ_DEFAULT_USER", "real_estate"),
-        password=environ["RABBITMQ_DEFAULT_PASS"],
+        password=environ.get("RABBITMQ_DEFAULT_PASS") or environ["RABBITMQ_PASSWORD"],
         timeout=10,
     )
 

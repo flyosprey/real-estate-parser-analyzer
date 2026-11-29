@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import logging
+from collections.abc import Sequence
 
 from aio_pika import DeliveryMode, Message
 from aio_pika.abc import AbstractExchange
@@ -85,14 +86,18 @@ async def run(watch: bool) -> None:
         logger.info("outbox_published_total=%d", published)
 
 
-def main() -> None:
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Publish pending listing.fetch events."
     )
     parser.add_argument(
         "--watch", action="store_true", help="Keep polling instead of draining once."
     )
-    args = parser.parse_args()
+    return parser.parse_args(argv)
+
+
+def main() -> None:
+    args = parse_args()
     logging.basicConfig(level=logging.INFO)
     asyncio.run(run(args.watch))
 

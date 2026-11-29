@@ -890,7 +890,7 @@ wheels = [
 [[package]]
 name = "real-estate-parser-analyzer"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "aio-pika" },
     { name = "alembic" },
