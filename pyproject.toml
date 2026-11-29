@@ -6,11 +6,12 @@ dependencies = [
     "aio-pika>=9.5,<10",
     "alembic>=1.15,<2",
     "boto3>=1.40,<2",
+    "curl-cffi>=0.13,<1",
     "lxml>=5,<8",
     "pamqp>=3.3,<4",
     "psycopg[binary]>=3.2,<4",
     "pydantic>=2,<3",
-    "scrapy>=2.13,<3",
+    "scrapy>=2.20,<3",
     "sqlalchemy[asyncio]>=2.0,<3",
 ]
 

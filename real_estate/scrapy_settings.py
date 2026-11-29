@@ -9,6 +9,11 @@ from pydantic import (
     PositiveInt,
 )
 
+from real_estate.constants import (
+    CURL_DOWNLOAD_HANDLER,
+    DISCOVERY_DOWNLOAD_MAXSIZE_BYTES,
+)
+
 
 class ScrapySettings(BaseModel):
     model_config = ConfigDict(
@@ -19,10 +24,14 @@ class ScrapySettings(BaseModel):
         validate_default=True,
     )
 
+    download_handlers: dict[str, str] = Field(
+        default_factory=lambda: dict.fromkeys(("http", "https"), CURL_DOWNLOAD_HANDLER)
+    )
     robotstxt_obey: bool = True
     concurrent_requests_per_domain: PositiveInt = 1
     download_delay: NonNegativeFloat = 1
     download_timeout: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 25
+    download_maxsize: NonNegativeInt = DISCOVERY_DOWNLOAD_MAXSIZE_BYTES
     retry_times: NonNegativeInt = 2
     telnetconsole_enabled: bool = False
     remote_control_enabled: bool = False
