@@ -13,10 +13,10 @@ from real_estate.repositories.discovery import DiscoveryRepository
 
 
 class DiscoveryRegistryPipeline:
-    def __init__(self, engine: AsyncEngine, stats: StatsCollector):
+    def __init__(self, engine: AsyncEngine, stats_collector: StatsCollector):
         self.engine = engine
         self.repository = DiscoveryRepository(engine)
-        self.stats = stats
+        self.stats_collector = stats_collector
 
     @classmethod
     def from_crawler(cls, crawler: Crawler) -> "DiscoveryRegistryPipeline":
@@ -27,11 +27,11 @@ class DiscoveryRegistryPipeline:
         try:
             new_jobs = await self.repository.register_page(item.run_id, item.listings)
         except Exception:
-            self.stats.inc_value(DISCOVERY_PERSISTENCE_ERRORS_STAT)
+            self.stats_collector.inc_value(DISCOVERY_PERSISTENCE_ERRORS_STAT)
             raise
 
-        self.stats.inc_value(DISCOVERY_JOBS_STAT, new_jobs)
-        self.stats.inc_value(DISCOVERY_DUPLICATES_STAT, item.link_count - new_jobs)
+        self.stats_collector.inc_value(DISCOVERY_JOBS_STAT, new_jobs)
+        self.stats_collector.inc_value(DISCOVERY_DUPLICATES_STAT, item.link_count - new_jobs)
         return item
 
     async def close_spider(self) -> None:

@@ -16,7 +16,7 @@ from real_estate.constants import (
     SCRAPY_FINISHED_REASON,
     SCRAPY_SETTINGS_MODULE,
 )
-from real_estate.extensions.discovery import discovery_errors
+from real_estate.extensions.discovery import DiscoverySummary
 from real_estate.spiders.olx_discovery import (
     OlxDiscoverySpider,
     listing_links,
@@ -78,7 +78,7 @@ def main() -> int:
     stats = crawler.stats.get_stats() if crawler.stats else {}
     return int(
         startup_failed
-        or discovery_errors(stats) > 0
+        or DiscoverySummary.discovery_errors(stats) > 0
         or stats.get(SCRAPY_FINISH_REASON_STAT) != SCRAPY_FINISHED_REASON
         or stats.get(DISCOVERY_PAGES_STAT, 0) == 0
     )

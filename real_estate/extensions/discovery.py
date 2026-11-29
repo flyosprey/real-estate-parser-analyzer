@@ -20,17 +20,9 @@ if TYPE_CHECKING:
     from real_estate.spiders.olx_discovery import OlxDiscoverySpider
 
 
-def discovery_errors(stats: Mapping[str, Any]) -> int:
-    return (
-        stats.get(DISCOVERY_REQUEST_ERRORS_STAT, 0)
-        + stats.get(DISCOVERY_PERSISTENCE_ERRORS_STAT, 0)
-        + stats.get(SCRAPY_SPIDER_EXCEPTIONS_STAT, 0)
-    )
-
-
 class DiscoverySummary:
-    def __init__(self, stats: StatsCollector):
-        self.stats = stats
+    def __init__(self, stats_collector: StatsCollector):
+        self.stats_collector = stats_collector
 
     @classmethod
     def from_crawler(cls, crawler: Crawler) -> "DiscoverySummary":
@@ -40,7 +32,7 @@ class DiscoverySummary:
         return extension
 
     def spider_closed(self, spider: "OlxDiscoverySpider", reason: str) -> None:
-        stats = self.stats.get_stats()
+        stats = self.stats_collector.get_stats()
         spider.logger.info(
             "discovery_finished run_id=%s source=%s pages=%d links=%d jobs=%d "
             "duplicates=%d errors=%d reason=%s",
@@ -50,6 +42,14 @@ class DiscoverySummary:
             stats.get(DISCOVERY_LINKS_STAT, 0),
             stats.get(DISCOVERY_JOBS_STAT, 0),
             stats.get(DISCOVERY_DUPLICATES_STAT, 0),
-            discovery_errors(stats),
+            self.discovery_errors(stats),
             reason,
+        )
+
+    @staticmethod
+    def discovery_errors(stats: Mapping[str, Any]) -> int:
+        return (
+                stats.get(DISCOVERY_REQUEST_ERRORS_STAT, 0)
+                + stats.get(DISCOVERY_PERSISTENCE_ERRORS_STAT, 0)
+                + stats.get(SCRAPY_SPIDER_EXCEPTIONS_STAT, 0)
         )
