@@ -6,8 +6,7 @@ from collections.abc import Sequence
 from aio_pika import DeliveryMode, Message
 from aio_pika.abc import AbstractExchange
 from pamqp.commands import Basic
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from infra.connections import connect_broker, database_url
 from real_estate.constants import (
@@ -17,28 +16,15 @@ from real_estate.constants import (
     OUTBOX_PUBLISH_TIMEOUT_SECONDS,
 )
 from real_estate.events import ListingFetch
+from real_estate.repositories.outbox import OutboxRepository
 
 logger = logging.getLogger(__name__)
 
-_NEXT_EVENT = text("""
-    SELECT event_id, payload
-    FROM crawl.outbox
-    WHERE published_at IS NULL AND routing_key = :routing_key
-    ORDER BY created_at, event_id
-    LIMIT 1 FOR UPDATE SKIP LOCKED
-""")
-_MARK_PUBLISHED = text("""
-    UPDATE crawl.outbox SET published_at = clock_timestamp() WHERE event_id = :event_id
-""")
 
-
-async def publish_next(engine: AsyncEngine, exchange: AbstractExchange) -> bool:
-    async with engine.begin() as connection:
-        row = (
-            await connection.execute(
-                _NEXT_EVENT, {"routing_key": LISTING_FETCH_ROUTING_KEY}
-            )
-        ).one_or_none()
+async def publish_next(
+    repository: OutboxRepository, exchange: AbstractExchange
+) -> bool:
+    async with repository.claim_next(LISTING_FETCH_ROUTING_KEY) as row:
         if row is None:
             return False
 
@@ -60,7 +46,7 @@ async def publish_next(engine: AsyncEngine, exchange: AbstractExchange) -> bool:
         )
         if not isinstance(confirmation, Basic.Ack):
             raise RuntimeError(f"RabbitMQ did not acknowledge event {event.event_id}")  # noqa: TRY004
-        await connection.execute(_MARK_PUBLISHED, {"event_id": event.event_id})
+        await row.mark_published()
 
     logger.debug("outbox_published event_id=%s job_id=%s", event.event_id, event.job_id)
     return True
@@ -68,6 +54,7 @@ async def publish_next(engine: AsyncEngine, exchange: AbstractExchange) -> bool:
 
 async def run(watch: bool) -> None:
     engine = create_async_engine(database_url())
+    repository = OutboxRepository(engine)
     published = 0
     try:
         async with await connect_broker() as broker:
@@ -75,7 +62,7 @@ async def run(watch: bool) -> None:
                 publisher_confirms=True, on_return_raises=True
             )
             while True:
-                if await publish_next(engine, channel.default_exchange):
+                if await publish_next(repository, channel.default_exchange):
                     published += 1
                 elif watch:
                     await asyncio.sleep(OUTBOX_POLL_INTERVAL_SECONDS)

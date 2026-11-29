@@ -62,25 +62,24 @@ class DiscoveryPipelineTests(unittest.IsolatedAsyncioTestCase):
             link_count=2,
         )
 
-    @patch("real_estate.pipelines.discovery.register_page", return_value=1)
+    @patch(
+        "real_estate.pipelines.discovery.DiscoveryRepository.register_page",
+        return_value=1,
+    )
     async def test_registers_page_and_counts_committed_jobs(self, register_page):
         self.assertIs(await self.pipeline.process_item(self.item), self.item)
-        register_page.assert_awaited_once_with(
-            self.engine, self.item.run_id, self.item.listings
-        )
+        register_page.assert_awaited_once_with(self.item.run_id, self.item.listings)
         self.stats.inc_value.assert_any_call(DISCOVERY_JOBS_STAT, 1)
         self.stats.inc_value.assert_any_call(DISCOVERY_DUPLICATES_STAT, 1)
         await self.pipeline.close_spider()
         self.engine.dispose.assert_awaited_once_with()
 
     @patch(
-        "real_estate.pipelines.discovery.register_page",
+        "real_estate.pipelines.discovery.DiscoveryRepository.register_page",
         side_effect=RuntimeError("write failed"),
     )
     async def test_records_failed_write_without_counting_jobs(self, register_page):
         with self.assertRaisesRegex(RuntimeError, "write failed"):
             await self.pipeline.process_item(self.item)
-        register_page.assert_awaited_once_with(
-            self.engine, self.item.run_id, self.item.listings
-        )
+        register_page.assert_awaited_once_with(self.item.run_id, self.item.listings)
         self.stats.inc_value.assert_called_once_with(DISCOVERY_PERSISTENCE_ERRORS_STAT)

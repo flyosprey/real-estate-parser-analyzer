@@ -57,7 +57,8 @@ docker compose run --rm bootstrap real-estate-outbox
 
 - `scrapy.cfg` вказує на `real_estate/settings.py`, де зареєстровано пакет spider-ів і налаштування проєкту.
 - `real_estate/scrapy_settings.py` містить Pydantic-моделі з дефолтами. Налаштування Item Pipeline й extension для Discovery підключені через `custom_settings` цього spider-а.
-- `real_estate/spiders/` містить spider-и й парсинг видачі, `real_estate/downloaders/` — HTTP-транспорт, `real_estate/pipelines/` — запис item-ів, `real_estate/extensions/` — підсумкові логи на сигналах Scrapy.
+- `real_estate/spiders/` містить spider-и й парсинг видачі, `real_estate/downloaders/` — HTTP-транспорт, `real_estate/pipelines/` — обробку item-ів, `real_estate/extensions/` — підсумкові логи на сигналах Scrapy.
+- `real_estate/repositories/` містить SQL та транзакції Discovery і outbox. Pipeline і publisher викликають репозиторії через їхні методи.
 
 Discovery завантажує HTTP і HTTPS через `curl_cffi`. Scrapy керує перевіркою `robots.txt`, перенаправленнями, cookies та повторними спробами. HTTP 403 потрапляє в журнал помилок Discovery. Ліміт відповіді `DOWNLOAD_MAXSIZE` за замовчуванням становить 8 МіБ. Транспорт перериває завантаження під час читання, щойно тіло перевищує ліміт. Scrapy застосовує той самий ліміт під час розпакування.
 
