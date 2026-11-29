@@ -6,6 +6,21 @@ dependencies = [
     "aio-pika>=9.5,<10",
     "alembic>=1.15,<2",
     "boto3>=1.40,<2",
+    "lxml>=5,<8",
+    "pamqp>=3.3,<4",
     "psycopg[binary]>=3.2,<4",
-    "sqlalchemy>=2.0,<3",
+    "pydantic>=2,<3",
+    "scrapy>=2.13,<3",
+    "sqlalchemy[asyncio]>=2.0,<3",
 ]
+
+[project.scripts]
+real-estate-discovery = "real_estate.discovery:main"
+real-estate-outbox = "real_estate.outbox:main"
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["real_estate", "infra"]
