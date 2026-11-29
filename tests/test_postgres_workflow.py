@@ -8,8 +8,10 @@ from pamqp.commands import Basic
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from real_estate.constants import LISTING_FETCH_ROUTING_KEY
 from real_estate.outbox import publish_next
 from real_estate.registry import register_page
+from real_estate.repositories.outbox import OutboxRepository
 
 DATABASE_URL = environ.get("DISCOVERY_TEST_DATABASE_URL")
 
@@ -43,13 +45,17 @@ class PostgresWorkflowTests(unittest.IsolatedAsyncioTestCase):
             rows = (await connection.execute(query, {"key": key})).all()
         self.assertEqual(len({row.capture_id for row in rows}), 2)
 
+        repository = OutboxRepository(engine)
         exchange = AsyncMock()
         exchange.publish.side_effect = [TimeoutError(), Basic.Ack(), Basic.Ack()]
         with self.assertRaises(TimeoutError):
-            await publish_next(engine, exchange)
-        self.assertTrue(await publish_next(engine, exchange))
-        self.assertTrue(await publish_next(engine, exchange))
-        self.assertFalse(await publish_next(engine, exchange))
+            await publish_next(repository, exchange)
+        self.assertTrue(await publish_next(repository, exchange))
+        async with repository.claim_next(LISTING_FETCH_ROUTING_KEY) as claimed:
+            self.assertIsNotNone(claimed)
+            self.assertFalse(await publish_next(repository, exchange))
+        self.assertTrue(await publish_next(repository, exchange))
+        self.assertFalse(await publish_next(repository, exchange))
         failed, retried, second = exchange.publish.await_args_list
         self.assertEqual(failed.args[0].message_id, retried.args[0].message_id)
         self.assertNotEqual(retried.args[0].message_id, second.args[0].message_id)

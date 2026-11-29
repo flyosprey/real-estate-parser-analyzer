@@ -9,12 +9,13 @@ from real_estate.constants import (
     DISCOVERY_PERSISTENCE_ERRORS_STAT,
 )
 from real_estate.items import DiscoveryPage
-from real_estate.registry import register_page
+from real_estate.repositories.discovery import DiscoveryRepository
 
 
 class DiscoveryRegistryPipeline:
     def __init__(self, engine: AsyncEngine, stats: StatsCollector):
         self.engine = engine
+        self.repository = DiscoveryRepository(engine)
         self.stats = stats
 
     @classmethod
@@ -24,7 +25,7 @@ class DiscoveryRegistryPipeline:
 
     async def process_item(self, item: DiscoveryPage) -> DiscoveryPage:
         try:
-            new_jobs = await register_page(self.engine, item.run_id, item.listings)
+            new_jobs = await self.repository.register_page(item.run_id, item.listings)
         except Exception:
             self.stats.inc_value(DISCOVERY_PERSISTENCE_ERRORS_STAT)
             raise
