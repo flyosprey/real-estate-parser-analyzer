@@ -15,6 +15,12 @@ from real_estate.constants import (
     OLX_SOURCE,
     SCRAPY_SPIDER_EXCEPTIONS_STAT,
 )
+from real_estate.signals import (
+    discovery_page_parsed,
+    discovery_page_persisted,
+    discovery_page_write_failed,
+    discovery_request_failed,
+)
 
 if TYPE_CHECKING:
     from real_estate.spiders.olx_discovery import OlxDiscoverySpider
@@ -28,8 +34,34 @@ class DiscoverySummary:
     def from_crawler(cls, crawler: Crawler) -> "DiscoverySummary":
         assert crawler.stats is not None
         extension = cls(crawler.stats)
+        crawler.signals.connect(
+            extension.record_parsed_page, signal=discovery_page_parsed
+        )
+        crawler.signals.connect(
+            extension.record_persisted_page, signal=discovery_page_persisted
+        )
+        crawler.signals.connect(
+            extension.record_persistence_error, signal=discovery_page_write_failed
+        )
+        crawler.signals.connect(
+            extension.record_request_error, signal=discovery_request_failed
+        )
         crawler.signals.connect(extension.spider_closed, signal=signals.spider_closed)
         return extension
+
+    def record_parsed_page(self, link_count: int) -> None:
+        self.stats_collector.inc_value(DISCOVERY_PAGES_STAT)
+        self.stats_collector.inc_value(DISCOVERY_LINKS_STAT, link_count)
+
+    def record_persisted_page(self, link_count: int, new_jobs: int) -> None:
+        self.stats_collector.inc_value(DISCOVERY_JOBS_STAT, new_jobs)
+        self.stats_collector.inc_value(DISCOVERY_DUPLICATES_STAT, link_count - new_jobs)
+
+    def record_persistence_error(self) -> None:
+        self.stats_collector.inc_value(DISCOVERY_PERSISTENCE_ERRORS_STAT)
+
+    def record_request_error(self) -> None:
+        self.stats_collector.inc_value(DISCOVERY_REQUEST_ERRORS_STAT)
 
     def spider_closed(self, spider: "OlxDiscoverySpider", reason: str) -> None:
         stats = self.stats_collector.get_stats()
@@ -49,7 +81,7 @@ class DiscoverySummary:
     @staticmethod
     def discovery_errors(stats: Mapping[str, Any]) -> int:
         return (
-                stats.get(DISCOVERY_REQUEST_ERRORS_STAT, 0)
-                + stats.get(DISCOVERY_PERSISTENCE_ERRORS_STAT, 0)
-                + stats.get(SCRAPY_SPIDER_EXCEPTIONS_STAT, 0)
+            stats.get(DISCOVERY_REQUEST_ERRORS_STAT, 0)
+            + stats.get(DISCOVERY_PERSISTENCE_ERRORS_STAT, 0)
+            + stats.get(SCRAPY_SPIDER_EXCEPTIONS_STAT, 0)
         )

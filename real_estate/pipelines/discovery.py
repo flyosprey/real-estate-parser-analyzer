@@ -1,46 +1,42 @@
 from collections.abc import Awaitable, Callable
 
 from scrapy.crawler import Crawler
-from scrapy.statscollectors import StatsCollector
+from scrapy.signalmanager import SignalManager
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from infra.connections import database_url
-from real_estate.constants import (
-    DISCOVERY_DUPLICATES_STAT,
-    DISCOVERY_JOBS_STAT,
-    DISCOVERY_PERSISTENCE_ERRORS_STAT,
-)
 from real_estate.items import DiscoveryPage
 from real_estate.repositories.discovery import DiscoveryRepository
+from real_estate.signals import discovery_page_persisted, discovery_page_write_failed
 
 
 class DiscoveryRegistryPipeline:
     def __init__(
         self,
         repository: DiscoveryRepository,
-        stats_collector: StatsCollector,
+        signals: SignalManager,
         dispose: Callable[[], Awaitable[None]],
     ):
         self._dispose = dispose
         self.repository = repository
-        self.stats_collector = stats_collector
+        self.signals = signals
 
     @classmethod
     def from_crawler(cls, crawler: Crawler) -> "DiscoveryRegistryPipeline":
-        assert crawler.stats is not None
         engine = create_async_engine(database_url())
-        return cls(DiscoveryRepository(engine), crawler.stats, engine.dispose)
+        return cls(DiscoveryRepository(engine), crawler.signals, engine.dispose)
 
     async def process_item(self, item: DiscoveryPage) -> DiscoveryPage:
         try:
             new_jobs = await self.repository.register_page(item.run_id, item.listings)
         except Exception:
-            self.stats_collector.inc_value(DISCOVERY_PERSISTENCE_ERRORS_STAT)
+            self.signals.send_catch_log(signal=discovery_page_write_failed)
             raise
 
-        self.stats_collector.inc_value(DISCOVERY_JOBS_STAT, new_jobs)
-        self.stats_collector.inc_value(
-            DISCOVERY_DUPLICATES_STAT, item.link_count - new_jobs
+        self.signals.send_catch_log(
+            signal=discovery_page_persisted,
+            link_count=item.link_count,
+            new_jobs=new_jobs,
         )
         return item
 
