@@ -9,7 +9,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 
-COPY alembic.ini ./
+COPY alembic.ini scrapy.cfg ./
 COPY migrations/ migrations/
 COPY infra/ infra/
 COPY real_estate/ real_estate/

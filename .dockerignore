@@ -3,6 +3,7 @@
 !pyproject.toml
 !uv.lock
 !alembic.ini
+!scrapy.cfg
 !migrations/
 !migrations/**
 !infra/

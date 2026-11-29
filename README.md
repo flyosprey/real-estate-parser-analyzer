@@ -53,7 +53,11 @@ docker compose run --build --rm bootstrap real-estate-discovery --max-pages 3
 docker compose run --rm bootstrap real-estate-outbox
 ```
 
-Параметри Scrapy зібрані в моделі `ScrapySettings` у `real_estate/scrapy_settings.py`. Там задаються затримка між запитами, таймаут, кількість повторних спроб та інші дефолти.
+### Структура Scrapy-проєкту
+
+- `scrapy.cfg` вказує на `real_estate/settings.py`, де зареєстровано пакет spider-ів і налаштування проєкту.
+- `real_estate/scrapy_settings.py` містить Pydantic-моделі з дефолтами. Налаштування Item Pipeline й extension для Discovery підключені через `custom_settings` цього spider-а.
+- `real_estate/spiders/` містить spider-и й парсинг видачі, `real_estate/downloaders/` — HTTP-транспорт, `real_estate/pipelines/` — запис item-ів, `real_estate/extensions/` — підсумкові логи на сигналах Scrapy.
 
 Discovery завантажує HTTP і HTTPS через `curl_cffi`. Scrapy керує перевіркою `robots.txt`, перенаправленнями, cookies та повторними спробами. HTTP 403 потрапляє в журнал помилок Discovery. Ліміт відповіді `DOWNLOAD_MAXSIZE` за замовчуванням становить 8 МіБ. Транспорт перериває завантаження під час читання, щойно тіло перевищує ліміт. Scrapy застосовує той самий ліміт під час розпакування.
 
@@ -63,6 +67,15 @@ Discovery завантажує HTTP і HTTPS через `curl_cffi`. Scrapy ке
 uv run --locked --env-file .env real-estate-discovery --max-pages 3
 uv run --locked --env-file .env real-estate-outbox
 ```
+
+З кореня репозиторію доступні й стандартні команди Scrapy.
+
+```bash
+uv run --locked scrapy list
+uv run --locked --env-file .env scrapy crawl olx_discovery -a max_pages=1
+```
+
+Нативна команда приймає одну видачу через `-a url=...` і попередній ідентифікатор через `-a run_id=...`. Для автоматизації використовуй `real-estate-discovery`: вона підтримує кілька `--url` і повертає ненульовий код при помилках запитів або запису.
 
 Для додаткових населених пунктів передай `--url` для кожної видачі OLX. Якщо передано хоча б один `--url`, використовуються лише передані видачі. Параметр `--max-pages` застосовується окремо до кожної видачі. За замовчуванням використовується [видача Вінниці](https://www.olx.ua/uk/nedvizhimost/doma/prodazha-domov/vinnitsa/). Discovery збирає всі типи будинків і не визначає відстань за назвою видачі.
 

@@ -12,9 +12,9 @@ from real_estate.constants import (
     DISCOVERY_PERSISTENCE_ERRORS_STAT,
     VINNYTSIA_HOUSES,
 )
-from real_estate.discovery import OlxDiscoverySpider, listing_links
 from real_estate.items import DiscoveryPage
-from real_estate.pipelines import DiscoveryRegistryPipeline
+from real_estate.pipelines.discovery import DiscoveryRegistryPipeline
+from real_estate.spiders.olx_discovery import OlxDiscoverySpider, listing_links
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -62,7 +62,7 @@ class DiscoveryPipelineTests(unittest.IsolatedAsyncioTestCase):
             link_count=2,
         )
 
-    @patch("real_estate.pipelines.register_page", return_value=1)
+    @patch("real_estate.pipelines.discovery.register_page", return_value=1)
     async def test_registers_page_and_counts_committed_jobs(self, register_page):
         self.assertIs(await self.pipeline.process_item(self.item), self.item)
         register_page.assert_called_once_with(
@@ -74,7 +74,8 @@ class DiscoveryPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.engine.dispose.assert_called_once_with()
 
     @patch(
-        "real_estate.pipelines.register_page", side_effect=RuntimeError("write failed")
+        "real_estate.pipelines.discovery.register_page",
+        side_effect=RuntimeError("write failed"),
     )
     async def test_records_failed_write_without_counting_jobs(self, register_page):
         with self.assertRaisesRegex(RuntimeError, "write failed"):

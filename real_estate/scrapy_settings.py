@@ -14,6 +14,8 @@ from real_estate.constants import (
     DISCOVERY_DOWNLOAD_MAXSIZE_BYTES,
     DISCOVERY_REGISTRY_PIPELINE,
     DISCOVERY_REGISTRY_PIPELINE_PRIORITY,
+    DISCOVERY_SUMMARY_EXTENSION,
+    DISCOVERY_SUMMARY_EXTENSION_PRIORITY,
 )
 
 
@@ -29,11 +31,6 @@ class ScrapySettings(BaseModel):
     download_handlers: dict[str, str] = Field(
         default_factory=lambda: dict.fromkeys(("http", "https"), CURL_DOWNLOAD_HANDLER)
     )
-    item_pipelines: dict[str, int] = Field(
-        default_factory=lambda: {
-            DISCOVERY_REGISTRY_PIPELINE: DISCOVERY_REGISTRY_PIPELINE_PRIORITY
-        }
-    )
     robotstxt_obey: bool = True
     concurrent_requests_per_domain: PositiveInt = 1
     download_delay: NonNegativeFloat = 1
@@ -43,3 +40,18 @@ class ScrapySettings(BaseModel):
     telnetconsole_enabled: bool = False
     remote_control_enabled: bool = False
     log_level: Literal["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"] = "INFO"
+
+
+class DiscoverySettings(BaseModel):
+    model_config = ScrapySettings.model_config
+
+    item_pipelines: dict[str, int] = Field(
+        default_factory=lambda: {
+            DISCOVERY_REGISTRY_PIPELINE: DISCOVERY_REGISTRY_PIPELINE_PRIORITY
+        }
+    )
+    extensions: dict[str, int] = Field(
+        default_factory=lambda: {
+            DISCOVERY_SUMMARY_EXTENSION: DISCOVERY_SUMMARY_EXTENSION_PRIORITY
+        }
+    )
