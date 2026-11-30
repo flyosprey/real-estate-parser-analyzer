@@ -16,7 +16,7 @@ from real_estate.constants import (
     OUTBOX_POLL_INTERVAL_SECONDS,
     OUTBOX_PUBLISH_TIMEOUT_SECONDS,
 )
-from real_estate.events import BronzeReady, ListingFetch
+from real_estate.models.events import BronzeReady, ListingFetch
 from real_estate.repositories.outbox import OutboxRepository
 
 logger = logging.getLogger(__name__)

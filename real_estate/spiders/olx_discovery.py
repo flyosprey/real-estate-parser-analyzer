@@ -22,7 +22,7 @@ from real_estate.constants import (
     OLX_SOURCE,
     VINNYTSIA_HOUSES,
 )
-from real_estate.items import DiscoveryPage
+from real_estate.models.items import DiscoveryPage
 from real_estate.scrapy_settings import DiscoverySettings
 from real_estate.signals import discovery_page_parsed, discovery_request_failed
 

@@ -66,13 +66,20 @@ class DiscoverySettings(BaseModel):
 class TargetSettings(BaseModel):
     model_config = ScrapySettings.model_config
 
+    dupefilter_class: str = "scrapy.dupefilters.BaseDupeFilter"
+    download_handlers: dict[str, str] = Field(
+        default_factory=lambda: dict.fromkeys(
+            ("http", "https"),
+            "real_estate.downloaders.rate_limit.TargetRateLimitedDownloadHandler",
+        )
+    )
+    target_download_handler: str = CURL_DOWNLOAD_HANDLER
     item_pipelines: dict[str, int] = Field(
         default_factory=lambda: {
             TARGET_SNAPSHOT_PIPELINE: 300,
             TARGET_BRONZE_PIPELINE: 400,
         }
     )
-    standard_http_transport: bool = True
     robotstxt_obey: bool = True
     redirect_enabled: bool = False
     metarefresh_enabled: bool = False

@@ -9,6 +9,7 @@ from real_estate.constants import (
     LISTING_FETCH_SCHEMA_VERSION,
     OLX_SOURCE,
 )
+from real_estate.repositories.listing_schedule_lock import lock_listing_schedule
 from real_estate.repositories.target_queries import (
     TARGET_UPSERT,
     TARGET_VALUES,
@@ -21,8 +22,13 @@ _REGISTER_PAGE = text(f"""
         RETURNING id
     ), jobs AS (
         INSERT INTO crawl.fetch_jobs (id, target_id, run_id, capture_id)
-        SELECT gen_random_uuid(), id, :run_id, gen_random_uuid()
-        FROM registered ORDER BY id
+        SELECT gen_random_uuid(), registered.id, :run_id, gen_random_uuid()
+        FROM registered
+        WHERE NOT EXISTS (
+            SELECT 1 FROM crawl.fetch_jobs AS existing
+            WHERE existing.target_id = registered.id
+        )
+        ORDER BY registered.id
         ON CONFLICT (target_id, run_id) DO NOTHING
         RETURNING id
     ), events AS (
@@ -43,6 +49,7 @@ class PageRegistrationRepository:
         if not listings:
             return 0
         async with self._engine.begin() as connection:
+            await lock_listing_schedule(connection, OLX_SOURCE)
             result = await connection.execute(
                 _REGISTER_PAGE,
                 {

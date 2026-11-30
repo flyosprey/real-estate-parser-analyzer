@@ -9,7 +9,6 @@ from uuid import uuid4
 
 from botocore.exceptions import ClientError
 from pamqp.commands import Basic
-from scrapy.http import Response
 from scrapy.pipelines import ItemPipelineManager
 from scrapy.settings import Settings
 from sqlalchemy import text
@@ -17,20 +16,22 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from infra.connections import bronze_client
-from real_estate.bronze import BronzeStorage, ListingSnapshot, bronze_key
+from real_estate.services.bronze import BronzeStorage, bronze_key
 from real_estate.constants import BRONZE_READY_ROUTING_KEY, OLX_SOURCE
-from real_estate.events import ListingFetch
-from real_estate.listing_consumer import ListingMessageConsumer
-from real_estate.listing_processor import ListingJobProcessor, retry_delay
-from real_estate.outbox import publish_next
-from real_estate.pipelines.target import TargetPage, TargetSnapshot
-from real_estate.repositories.fetch_jobs import FetchJob, FetchJobRepository
+from real_estate.models.events import ListingFetch
+from real_estate.consumers.listing_consumer import ListingMessageConsumer
+from real_estate.services.listing_processor import ListingJobProcessor, retry_delay
+from real_estate.services.outbox import publish_next
+from real_estate.models.fetch_jobs import FetchJob
+from real_estate.models.snapshot import ListingSnapshot
+from real_estate.models.target import TargetResponse
+from real_estate.models.target_items import TargetPage, TargetSnapshot
+from real_estate.repositories.fetch_jobs import FetchJobRepository
 from real_estate.repositories.outbox import OutboxRepository
 from real_estate.repositories.page_registration import PageRegistrationRepository
 from real_estate.repositories.source_lock import SourceWorkerLock
 from real_estate.scrapy_settings import TargetSettings
-from real_estate.spiders.olx_target import OlxTargetSpider
-from real_estate.target import DownloadRefused, DownloadRetry, TargetResponse
+from real_estate.services.target import DownloadRetry
 
 LISTING_URL = "https://www.olx.ua/d/uk/obyavlenie/test-ID11c14p.html"
 BODY = b'<html><meta property="og:image" content="/photo.jpg"></html>'
@@ -64,64 +65,6 @@ class MemoryS3:
 
 
 class ListingTargetTests(unittest.IsolatedAsyncioTestCase):
-    async def test_spider_composes_components_and_closes_resources_on_failure(self):
-        spider = OlxTargetSpider()
-        engine = Mock(dispose=AsyncMock())
-        jobs = Mock()
-        lock_context = AsyncMock()
-        lock = Mock(source_worker=Mock(return_value=lock_context))
-        queue = Mock()
-        channel = Mock(set_qos=AsyncMock(), get_queue=AsyncMock(return_value=queue))
-        broker = AsyncMock()
-        broker.__aenter__.return_value = broker
-        broker.channel.return_value = channel
-        s3 = Mock()
-        storage = Mock()
-        processor = Mock()
-        consumer = Mock(consume=AsyncMock(side_effect=RuntimeError("consumer stopped")))
-
-        with (
-            patch.dict(environ, {"S3_BUCKET": "bronze"}),
-            patch("real_estate.spiders.olx_target.database_url", return_value="db"),
-            patch(
-                "real_estate.spiders.olx_target.create_async_engine", return_value=engine
-            ),
-            patch(
-                "real_estate.spiders.olx_target.FetchJobRepository", return_value=jobs
-            ),
-            patch(
-                "real_estate.spiders.olx_target.SourceWorkerLock", return_value=lock
-            ),
-            patch(
-                "real_estate.spiders.olx_target.connect_broker",
-                new=AsyncMock(return_value=broker),
-            ),
-            patch("real_estate.spiders.olx_target.bronze_client", return_value=s3),
-            patch("real_estate.spiders.olx_target.asyncio.to_thread", new=AsyncMock()),
-            patch("real_estate.spiders.olx_target.BronzeStorage", return_value=storage),
-            patch(
-                "real_estate.spiders.olx_target.ListingJobProcessor",
-                return_value=processor,
-            ) as processor_cls,
-            patch(
-                "real_estate.spiders.olx_target.ListingMessageConsumer",
-                return_value=consumer,
-            ) as consumer_cls,
-        ):
-            with self.assertRaisesRegex(RuntimeError, "consumer stopped"):
-                await spider._consume_jobs()
-
-        lock.source_worker.assert_called_once_with(OLX_SOURCE)
-        channel.set_qos.assert_awaited_once_with(prefetch_count=1)
-        processor_cls.assert_called_once_with(
-            jobs, storage, spider.fetch, spider._persist
-        )
-        consumer_cls.assert_called_once_with(queue, processor)
-        s3.close.assert_called_once_with()
-        broker.__aexit__.assert_awaited_once()
-        lock_context.__aexit__.assert_awaited_once()
-        engine.dispose.assert_awaited_once_with()
-
     async def test_pipeline_creates_and_stores_snapshot_before_capture(self):
         job = FetchJob(uuid4(), uuid4(), uuid4(), 1, OLX_SOURCE, LISTING_URL)
         reply = TargetResponse(LISTING_URL, 200, "text/html", BODY)
@@ -134,17 +77,15 @@ class ListingTargetTests(unittest.IsolatedAsyncioTestCase):
         pipeline = ItemPipelineManager.from_crawler(crawler)
         captured = []
 
-        async def persist(job, response):
-            captured.append(await pipeline.process_item_async(TargetPage(job, response)))
+        async def crawl(job):
+            captured.append(await pipeline.process_item_async(TargetPage(job, reply)))
 
         async def capture(job, key):
             self.assertTrue(await storage.exists(job))
             return True
 
         jobs = Mock(capture=AsyncMock(side_effect=capture))
-        processor = ListingJobProcessor(
-            jobs, storage, AsyncMock(return_value=reply), persist
-        )
+        processor = ListingJobProcessor(jobs, storage, crawl)
         await processor._process_claim(job)
         jobs.capture.assert_awaited_once_with(job, bronze_key(job))
         (result,) = captured
@@ -163,12 +104,10 @@ class ListingTargetTests(unittest.IsolatedAsyncioTestCase):
         pipeline = ItemPipelineManager.from_crawler(crawler)
         jobs = Mock(capture=AsyncMock())
 
-        async def persist(job, response):
-            await pipeline.process_item_async(TargetPage(job, response))
+        async def crawl(job):
+            await pipeline.process_item_async(TargetPage(job, reply))
 
-        processor = ListingJobProcessor(
-            jobs, storage, AsyncMock(return_value=reply), persist
-        )
+        processor = ListingJobProcessor(jobs, storage, crawl)
         with patch.object(
             ListingSnapshot, "from_response", side_effect=RuntimeError("snapshot failure")
         ):
@@ -191,12 +130,10 @@ class ListingTargetTests(unittest.IsolatedAsyncioTestCase):
         pipeline = ItemPipelineManager.from_crawler(crawler)
         jobs = Mock(capture=AsyncMock())
 
-        async def persist(job, response):
-            await pipeline.process_item_async(TargetPage(job, response))
+        async def crawl(job):
+            await pipeline.process_item_async(TargetPage(job, reply))
 
-        processor = ListingJobProcessor(
-            jobs, storage, AsyncMock(return_value=reply), persist
-        )
+        processor = ListingJobProcessor(jobs, storage, crawl)
         with self.assertRaisesRegex(RuntimeError, "storage failure"):
             await processor._process_claim(job)
         jobs.capture.assert_not_awaited()
@@ -206,7 +143,7 @@ class ListingTargetTests(unittest.IsolatedAsyncioTestCase):
             claim=AsyncMock(return_value=None),
             state=AsyncMock(side_effect=[None, Mock(status="failed")]),
         )
-        processor = ListingJobProcessor(jobs, Mock(), AsyncMock(), AsyncMock())
+        processor = ListingJobProcessor(jobs, Mock(), AsyncMock())
         self.assertFalse(await processor.process(uuid4()))
         self.assertFalse(await processor.process(uuid4()))
 
@@ -217,7 +154,6 @@ class ListingTargetTests(unittest.IsolatedAsyncioTestCase):
             jobs,
             Mock(exists=AsyncMock(return_value=False)),
             AsyncMock(side_effect=DownloadRetry("temporary")),
-            AsyncMock(),
         )
         await processor._process_claim(job)
         jobs.fail.assert_awaited_once_with(job, "temporary", None)
@@ -229,7 +165,6 @@ class ListingTargetTests(unittest.IsolatedAsyncioTestCase):
         processor = ListingJobProcessor(
             jobs,
             Mock(exists=AsyncMock(return_value=False)),
-            AsyncMock(return_value=TargetResponse(LISTING_URL, 200, "text/html", BODY)),
             AsyncMock(side_effect=RuntimeError("pipeline failed")),
         )
         with self.assertRaisesRegex(RuntimeError, "pipeline failed"):
@@ -238,31 +173,98 @@ class ListingTargetTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_processor_processes_and_captures_job(self):
         job = FetchJob(uuid4(), uuid4(), uuid4(), 1, OLX_SOURCE, LISTING_URL)
-        reply = TargetResponse(LISTING_URL, 200, "text/html", BODY)
         jobs = Mock(
             claim=AsyncMock(side_effect=[job, None]),
             state=AsyncMock(return_value=Mock(status="captured")),
             capture=AsyncMock(return_value=True),
         )
-        fetch, persist = AsyncMock(return_value=reply), AsyncMock()
+        crawl = AsyncMock()
         processor = ListingJobProcessor(
-            jobs, Mock(exists=AsyncMock(return_value=False)), fetch, persist
+            jobs, Mock(exists=AsyncMock(return_value=False)), crawl
         )
         self.assertTrue(await processor.process(job.job_id))
-        fetch.assert_awaited_once_with(LISTING_URL)
-        persist.assert_awaited_once_with(job, reply)
+        crawl.assert_awaited_once_with(job)
         jobs.capture.assert_awaited_once_with(job, bronze_key(job))
+
+    async def test_batch_captures_success_and_records_independent_failure(self):
+        first = FetchJob(uuid4(), uuid4(), uuid4(), 1, OLX_SOURCE, LISTING_URL)
+        second = FetchJob(uuid4(), uuid4(), uuid4(), 3, OLX_SOURCE, LISTING_URL)
+        claims = {first.job_id: first, second.job_id: second}
+        states = {first.job_id: "captured", second.job_id: "failed"}
+        jobs = Mock(
+            claim=AsyncMock(side_effect=lambda job_id, lease: claims.pop(job_id, None)),
+            state=AsyncMock(side_effect=lambda job_id: Mock(status=states[job_id])),
+            capture=AsyncMock(return_value=True),
+            fail=AsyncMock(return_value=True),
+        )
+        storage = Mock(exists=AsyncMock(return_value=False))
+        crawl_batch = AsyncMock(return_value={
+            first.job_id: None, second.job_id: DownloadRetry("temporary"),
+        })
+        completed = AsyncMock()
+        processor = ListingJobProcessor(jobs, storage, AsyncMock())
+        self.assertTrue(callable(getattr(processor, "process_batch", None)))
+
+        await processor.process_batch([first.job_id, second.job_id], crawl_batch, completed)
+
+        crawl_batch.assert_awaited_once()
+        self.assertCountEqual(crawl_batch.await_args.args[0], [first, second])
+        jobs.capture.assert_awaited_once_with(first, bronze_key(first))
+        jobs.fail.assert_awaited_once_with(second, "temporary", None)
+        self.assertCountEqual(
+            completed.await_args_list,
+            [unittest.mock.call(first.job_id, True), unittest.mock.call(second.job_id, False)],
+        )
+
+    async def test_batch_renews_leases_while_crawl_is_running(self):
+        job = FetchJob(uuid4(), uuid4(), uuid4(), 1, OLX_SOURCE, LISTING_URL)
+        jobs = Mock(
+            claim=AsyncMock(side_effect=[job, None]),
+            state=AsyncMock(return_value=Mock(status="captured")),
+            capture=AsyncMock(return_value=True),
+            renew=AsyncMock(return_value=True),
+        )
+        async def slow_crawl(jobs):
+            await asyncio.sleep(0.08)
+            return {job.job_id: None}
+
+        processor = ListingJobProcessor(jobs, Mock(exists=AsyncMock(return_value=False)), AsyncMock())
+        with patch("real_estate.services.listing_processor.LISTING_LEASE_SECONDS", 0.06):
+            await processor.process_batch([job.job_id], slow_crawl, AsyncMock())
+        self.assertGreaterEqual(jobs.renew.await_count, 1)
+
+    async def test_lost_lease_cancels_batch_without_capture_or_ack(self):
+        job = FetchJob(uuid4(), uuid4(), uuid4(), 1, OLX_SOURCE, LISTING_URL)
+        jobs = Mock(
+            claim=AsyncMock(return_value=job), capture=AsyncMock(),
+            renew=AsyncMock(return_value=False),
+        )
+        cancelled = asyncio.Event()
+
+        async def blocked_crawl(claims):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        completed = AsyncMock()
+        processor = ListingJobProcessor(jobs, Mock(exists=AsyncMock(return_value=False)), AsyncMock())
+        with patch("real_estate.services.listing_processor.LISTING_LEASE_SECONDS", 0.06):
+            with self.assertRaisesRegex(RuntimeError, "Lost lease"):
+                await processor.process_batch([job.job_id], blocked_crawl, completed)
+        self.assertTrue(cancelled.is_set())
+        jobs.capture.assert_not_awaited()
+        completed.assert_not_awaited()
 
     async def test_processor_reuses_existing_snapshot(self):
         job = FetchJob(uuid4(), uuid4(), uuid4(), 1, OLX_SOURCE, LISTING_URL)
         jobs = Mock(capture=AsyncMock(return_value=True))
-        fetch, persist = AsyncMock(), AsyncMock()
+        crawl = AsyncMock()
         processor = ListingJobProcessor(
-            jobs, Mock(exists=AsyncMock(return_value=True)), fetch, persist
+            jobs, Mock(exists=AsyncMock(return_value=True)), crawl
         )
         await processor._process_claim(job)
-        fetch.assert_not_awaited()
-        persist.assert_not_awaited()
+        crawl.assert_not_awaited()
         jobs.capture.assert_awaited_once_with(job, bronze_key(job))
 
     async def test_processor_records_download_retry(self):
@@ -272,31 +274,10 @@ class ListingTargetTests(unittest.IsolatedAsyncioTestCase):
             jobs,
             Mock(exists=AsyncMock(return_value=False)),
             AsyncMock(side_effect=DownloadRetry("temporary", retry_after=60)),
-            AsyncMock(),
         )
         await processor._process_claim(job)
         jobs.fail.assert_awaited_once_with(job, "temporary", retry_delay(1, 60))
         jobs.capture.assert_not_awaited()
-
-    async def test_does_not_follow_non_listing_redirect(self):
-        spider = OlxTargetSpider()
-        engine = Mock(
-            download_async=AsyncMock(
-                return_value=Response(
-                    LISTING_URL,
-                    status=302,
-                    headers={"Location": "https://example.invalid/"},
-                )
-            )
-        )
-        spider.crawler = Mock(engine=engine)
-        self.assertEqual((await spider.fetch(LISTING_URL)).status, 302)
-        with self.assertRaises(DownloadRefused):
-            await spider.fetch("https://example.invalid/")
-        self.assertEqual(
-            [entry.args[0].url for entry in engine.download_async.await_args_list],
-            [LISTING_URL],
-        )
 
     async def test_conditional_put_preserves_original_bytes(self):
         client = MemoryS3()
@@ -316,22 +297,26 @@ class ListingTargetTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_acknowledges_completed_deliveries_and_rejects_bad_messages(self):
         event = ListingFetch(schema_version=1, event_id=uuid4(), job_id=uuid4())
+        failed_event = ListingFetch(schema_version=1, event_id=uuid4(), job_id=uuid4())
         good = Mock(
             body=event.model_dump_json().encode(), ack=AsyncMock(), reject=AsyncMock()
         )
         failed = Mock(
-            body=event.model_dump_json().encode(), ack=AsyncMock(), reject=AsyncMock()
+            body=failed_event.model_dump_json().encode(), ack=AsyncMock(), reject=AsyncMock()
         )
         bad = Mock(body=b"invalid", reject=AsyncMock())
-        messages = AsyncMock()
-        messages.__aenter__.return_value = messages
-        messages.__aiter__.return_value = [good, failed, bad]
-        queue = Mock(iterator=Mock(return_value=messages))
-        processor = Mock(process=AsyncMock(side_effect=[True, False]))
-        await ListingMessageConsumer(queue, processor).consume()
 
-        self.assertEqual(processor.process.await_count, 2)
-        processor.process.assert_awaited_with(event.job_id)
+        async def process(job_ids, crawl, completed):
+            await completed(event.job_id, True)
+            await completed(failed_event.job_id, False)
+
+        processor = Mock(process_batch=AsyncMock(side_effect=process))
+        consumer = ListingMessageConsumer(Mock(), processor, AsyncMock())
+        await consumer._process_messages([good, failed, bad])
+
+        self.assertEqual(
+            processor.process_batch.await_args.args[0], [event.job_id, failed_event.job_id]
+        )
         good.ack.assert_awaited_once_with()
         good.reject.assert_not_awaited()
         failed.ack.assert_not_awaited()
@@ -343,14 +328,11 @@ class ListingTargetTests(unittest.IsolatedAsyncioTestCase):
         message = Mock(
             body=event.model_dump_json().encode(), ack=AsyncMock(), reject=AsyncMock()
         )
-        messages = AsyncMock()
-        messages.__aenter__.return_value = messages
-        messages.__aiter__.return_value = [message]
-        queue = Mock(iterator=Mock(return_value=messages))
-        processor = Mock(process=AsyncMock(side_effect=RuntimeError("worker failed")))
+        processor = Mock(process_batch=AsyncMock(side_effect=RuntimeError("worker failed")))
+        consumer = ListingMessageConsumer(Mock(), processor, AsyncMock())
 
         with self.assertRaisesRegex(RuntimeError, "worker failed"):
-            await ListingMessageConsumer(queue, processor).consume()
+            await consumer._process_messages([message])
         message.ack.assert_not_awaited()
         message.reject.assert_not_awaited()
 
@@ -417,7 +399,7 @@ class ListingWorkerTests(unittest.IsolatedAsyncioTestCase):
         )
         await storage.put_once(claimed, snapshot)
         fetch = AsyncMock()
-        processor = ListingJobProcessor(jobs, storage, fetch, AsyncMock())
+        processor = ListingJobProcessor(jobs, storage, fetch)
         self.assertTrue(await processor.process(job_id))
         self.assertTrue(await processor.process(job_id))
         fetch.assert_not_awaited()
@@ -467,6 +449,7 @@ class ListingWorkerTests(unittest.IsolatedAsyncioTestCase):
         for attempt in range(1, 4):
             claim = await jobs.claim(job_id, lease_seconds=30)
             self.assertEqual(claim.attempts, attempt)
+            self.assertTrue(await jobs.renew(claim, lease_seconds=30))
             state = await jobs.state(job_id)
             self.assertEqual(state.status, "running")
             self.assertIsNone(await jobs.claim(job_id, lease_seconds=30))
@@ -476,6 +459,7 @@ class ListingWorkerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await jobs.state(job_id)).status, "retry_wait")
             else:
                 self.assertTrue(await jobs.fail(claim, "exhausted", retry_seconds=None))
+            self.assertFalse(await jobs.renew(claim, lease_seconds=30))
         self.assertEqual((await jobs.state(job_id)).status, "failed")
         self.assertIsNone(await jobs.claim(job_id, lease_seconds=30))
 

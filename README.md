@@ -90,22 +90,26 @@ uv run --locked python -m unittest discover -s tests
 
 ## Listing Scraper
 
-Після bootstrap і Discovery запусти publisher і Target spider в окремих терміналах.
+Після bootstrap і Discovery запусти publisher і Listing Scraper worker в окремих терміналах.
 
 ```bash
 docker compose run --build --rm bootstrap real-estate-outbox --watch
-docker compose run --rm bootstrap scrapy crawl olx_target
+docker compose run --rm bootstrap real-estate-listing-scraper
 ```
 
-У cron запускай команду нижче з кореня репозиторію. Вона читає URL з `crawl.targets` і в одній транзакції створює `crawl.fetch_jobs` та outbox-події `listing.fetch`. Вже активні задачі пропускаються. Для повтору того самого запуску передай `--run-id` зі значенням із логу `listing_scheduled`.
+У cron запускай команду нижче з кореня репозиторію. Вона читає URL з `crawl.targets` і в одній транзакції створює `crawl.fetch_jobs` та outbox-події `listing.fetch` лише для оголошень, які ще ніколи не мали задачі. Оголошення з попередньою задачею пропускаються незалежно від її статусу, зокрема `captured` або `failed`; повторні спроби наявної задачі зберігаються. Discovery продовжує оновлювати час останньої появи оголошень. Для повтору того самого запуску передай `--run-id` зі значенням із логу `listing_scheduled`.
 
 ```bash
 docker compose run --rm bootstrap real-estate-listing-schedule
 ```
 
-Команда `real-estate-listing-scraper` запускає той самий Scrapy spider `olx_target`. Publisher надсилає `listing.fetch` і `bronze.ready`. Consumer отримує повідомлення, а processor обробляє одну задачу за раз для OLX і резервує її в PostgreSQL. Перший Target Item Pipeline формує знімок із метаданими, другий записує його в `bronze` за ключем `olx/listings/<capture_id>.json.gz`. Поле `body_base64` зберігає байти тіла HTML або JSON, а `media_urls` містить доступні посилання з метаданих Open Graph. Після успішного завершення обох pipeline processor в одній транзакції змінює статус на `captured` і створює `bronze.ready`.
+Publisher надсилає `listing.fetch` і `bronze.ready`. Окремий consumer забирає до 50 наявних повідомлень і передає їхні задачі одному spider `olx_target`; неповний пакет не чекає заповнення. Processor резервує задачі в PostgreSQL і продовжує lease під час обробки. Обмеження частоти запитів до OLX діє для всіх задач пакета. Безпосередньо через `scrapy crawl` цей spider не запускає worker.
+
+Перший Target Item Pipeline формує знімок із метаданими, другий записує його в `bronze` за ключем `olx/listings/<capture_id>.json.gz`. Поле `body_base64` зберігає байти тіла HTML або JSON, а `media_urls` містить доступні посилання з метаданих Open Graph. Після завершення spider processor для кожної успішної задачі окремо змінює статус на `captured` і створює `bronze.ready` в одній транзакції; лише після цього підтверджується відповідне повідомлення. Помилки й повторні спроби обліковуються окремо для кожної задачі.
 
 Тимчасові помилки повторюються з backoff, а повідомлення вичерпаної задачі потрапляє в `listing.fetch.dlq`. Якщо процес зупиниться після запису знімка, повторна доставка використовує той самий `capture_id` і вже збережений об’єкт. Відповіді HTTP 403, 404 і 410 мають окремі значення `outcome` у знімку.
+
+Для кожного оголошення 20-секундний timeout обмежує сумарний час його HTTP-запитів, включно з redirect. Очікування в черзі Scrapy, обмеження частоти й запит `robots.txt` у цей час не входять.
 
 ```sql
 SELECT id, status, attempts, raw_key, last_error

@@ -4,8 +4,8 @@ from typing import Any
 
 from botocore.exceptions import ClientError
 
-from real_estate.repositories.fetch_jobs import FetchJob
-from real_estate.snapshot import ListingSnapshot
+from real_estate.models.fetch_jobs import FetchJob
+from real_estate.models.snapshot import ListingSnapshot
 
 
 def bronze_key(job: FetchJob) -> str:

@@ -1,23 +1,8 @@
-from dataclasses import dataclass
-
 from scrapy.crawler import Crawler
 
-from real_estate.bronze import BronzeStorage
-from real_estate.repositories.fetch_jobs import FetchJob
-from real_estate.snapshot import ListingSnapshot
-from real_estate.target import TargetResponse
-
-
-@dataclass(frozen=True)
-class TargetPage:
-    job: FetchJob
-    response: TargetResponse
-
-
-@dataclass(frozen=True)
-class TargetSnapshot:
-    job: FetchJob
-    snapshot: ListingSnapshot
+from real_estate.services.bronze import BronzeStorage
+from real_estate.models.target_items import TargetPage, TargetSnapshot
+from real_estate.models.snapshot import ListingSnapshot
 
 
 class TargetSnapshotPipeline:

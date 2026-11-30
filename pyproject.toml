@@ -17,9 +17,9 @@ dependencies = [
 
 [project.scripts]
 real-estate-discovery = "real_estate.discovery:main"
-real-estate-outbox = "real_estate.outbox:main"
-real-estate-listing-scraper = "real_estate.spiders.olx_target:main"
-real-estate-listing-schedule = "real_estate.listing_schedule:main"
+real-estate-outbox = "real_estate.services.outbox:main"
+real-estate-listing-scraper = "real_estate.consumers.listing_worker:main"
+real-estate-listing-schedule = "real_estate.cron_jobs.listing_schedule:main"
 
 [build-system]
 requires = ["hatchling>=1.27,<2"]

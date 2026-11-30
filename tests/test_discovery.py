@@ -17,7 +17,7 @@ from real_estate.constants import (
     VINNYTSIA_HOUSES,
 )
 from real_estate.extensions.discovery import DiscoverySummary
-from real_estate.items import DiscoveryPage
+from real_estate.models.items import DiscoveryPage
 from real_estate.pipelines.discovery import DiscoveryRegistryPipeline
 from real_estate.signals import (
     discovery_page_parsed,

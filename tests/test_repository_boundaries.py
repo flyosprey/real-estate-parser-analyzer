@@ -52,7 +52,10 @@ class RepositoryBoundaryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(count, 1)
         engine.begin.assert_called_once_with()
-        connection.execute.assert_awaited_once()
+        self.assertEqual(connection.execute.await_count, 2)
+        self.assertIn(
+            "pg_advisory_xact_lock", str(connection.execute.await_args_list[0].args[0])
+        )
         sql, params = connection.execute.await_args.args
         self.assertIn("INSERT INTO crawl.targets", str(sql))
         self.assertIn("INSERT INTO crawl.fetch_jobs", str(sql))

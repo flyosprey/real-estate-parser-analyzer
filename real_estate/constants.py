@@ -42,6 +42,7 @@ SCRAPY_FINISH_REASON_STAT = "finish_reason"
 SCRAPY_FINISHED_REASON = "finished"
 
 LISTING_FETCH_ROUTING_KEY = "listing.fetch"
+LISTING_BATCH_SIZE = 50
 ListingFetchSchemaVersion = Literal[1]
 LISTING_FETCH_SCHEMA_VERSION: ListingFetchSchemaVersion = 1
 OUTBOX_CONTENT_TYPE = "application/json"

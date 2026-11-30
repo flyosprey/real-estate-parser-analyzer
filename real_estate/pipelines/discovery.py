@@ -5,7 +5,7 @@ from scrapy.signalmanager import SignalManager
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from infra.connections import database_url
-from real_estate.items import DiscoveryPage
+from real_estate.models.items import DiscoveryPage
 from real_estate.repositories.discovery import DiscoveryRepository
 from real_estate.signals import discovery_page_persisted, discovery_page_write_failed
 

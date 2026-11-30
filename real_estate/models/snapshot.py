@@ -6,8 +6,8 @@ from lxml import etree, html
 from pydantic import BaseModel
 
 from real_estate.constants import CAPTURE_SCHEMA_VERSION, CaptureSchemaVersion
-from real_estate.repositories.fetch_jobs import FetchJob
-from real_estate.target import TargetResponse
+from real_estate.models.fetch_jobs import FetchJob
+from real_estate.models.target import TargetResponse
 
 
 class ListingSnapshot(BaseModel):

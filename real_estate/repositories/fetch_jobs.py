@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from uuid import UUID
 
 from sqlalchemy import text
@@ -8,6 +7,7 @@ from real_estate.constants import (
     BRONZE_READY_ROUTING_KEY,
     BRONZE_READY_SCHEMA_VERSION,
 )
+from real_estate.models.fetch_jobs import FetchJob, FetchState
 
 _CLAIM = text("""
     UPDATE crawl.fetch_jobs AS job
@@ -31,6 +31,12 @@ _STATE = text("""
                COALESCE(next_attempt_at, lease_expires_at) - clock_timestamp()
            ))) AS wait_seconds
     FROM crawl.fetch_jobs WHERE id = :job_id
+""")
+_RENEW = text("""
+    UPDATE crawl.fetch_jobs
+    SET lease_expires_at = clock_timestamp() + make_interval(secs => :lease_seconds)
+    WHERE id = :job_id AND status = 'running' AND attempts = :attempts
+      AND lease_expires_at > clock_timestamp()
 """)
 _CAPTURE = text("""
     WITH completed AS (
@@ -58,22 +64,6 @@ _FAILURE = text("""
     WHERE id = :job_id AND status = 'running' AND attempts = :attempts
 """)
 
-@dataclass(frozen=True)
-class FetchJob:
-    job_id: UUID
-    run_id: UUID
-    capture_id: UUID
-    attempts: int
-    source: str
-    url: str
-
-
-@dataclass(frozen=True)
-class FetchState:
-    status: str
-    wait_seconds: float
-
-
 class FetchJobRepository:
     def __init__(self, engine: AsyncEngine):
         self._engine = engine
@@ -91,6 +81,18 @@ class FetchJobRepository:
             result = await connection.execute(_STATE, {"job_id": job_id})
             row = result.one_or_none()
         return FetchState(row.status, float(row.wait_seconds)) if row else None
+
+    async def renew(self, job: FetchJob, lease_seconds: int) -> bool:
+        async with self._engine.begin() as connection:
+            result = await connection.execute(
+                _RENEW,
+                {
+                    "job_id": job.job_id,
+                    "attempts": job.attempts,
+                    "lease_seconds": lease_seconds,
+                },
+            )
+        return result.rowcount == 1
 
     async def capture(self, job: FetchJob, raw_key: str) -> bool:
         async with self._engine.begin() as connection:

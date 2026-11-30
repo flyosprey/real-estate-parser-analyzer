@@ -8,6 +8,7 @@ from real_estate.constants import (
     LISTING_FETCH_SCHEMA_VERSION,
     OLX_SOURCE,
 )
+from real_estate.repositories.listing_schedule_lock import lock_listing_schedule
 
 _SCHEDULE = text("""
     WITH jobs AS (
@@ -18,7 +19,6 @@ _SCHEDULE = text("""
           AND NOT EXISTS (
               SELECT 1 FROM crawl.fetch_jobs AS existing
               WHERE existing.target_id = target.id
-                AND existing.status IN ('pending', 'running', 'retry_wait')
           )
         ORDER BY target.id
         ON CONFLICT (target_id, run_id) DO NOTHING
@@ -32,7 +32,6 @@ _SCHEDULE = text("""
                               'event_id', event_id, 'job_id', job_id)
     FROM events
 """)
-_SCHEDULE_LOCK = text("SELECT pg_advisory_xact_lock(hashtext(:scope))")
 
 
 class ListingScheduleRepository:
@@ -41,7 +40,7 @@ class ListingScheduleRepository:
 
     async def schedule(self, run_id: UUID) -> int:
         async with self._engine.begin() as connection:
-            await connection.execute(_SCHEDULE_LOCK, {"scope": "listing-schedule:olx"})
+            await lock_listing_schedule(connection, OLX_SOURCE)
             result = await connection.execute(
                 _SCHEDULE,
                 {
