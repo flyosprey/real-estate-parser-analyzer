@@ -1,18 +1,16 @@
 import argparse
 import asyncio
 import logging
-from contextlib import closing
+from collections.abc import Awaitable, Callable
 from os import environ
 from uuid import UUID
 
 from aio_pika.abc import AbstractQueue
 from botocore.exceptions import BotoCoreError, ClientError
-from curl_cffi.requests import AsyncSession
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import create_async_engine
+from scrapy.crawler import CrawlerProcess
+from scrapy.utils.project import get_project_settings
 
-from infra.bootstrap import wait_for_bronze
-from infra.connections import bronze_client, connect_broker, database_url
 from real_estate.bronze import (
     BronzeStorage,
     InvalidSnapshot,
@@ -20,21 +18,16 @@ from real_estate.bronze import (
     bronze_key,
 )
 from real_estate.constants import (
-    LISTING_FETCH_ROUTING_KEY,
     LISTING_LEASE_SECONDS,
     LISTING_MAX_ATTEMPTS,
     LISTING_RETRY_BASE_SECONDS,
     LISTING_RETRY_MAX_SECONDS,
-    LISTING_USER_AGENT,
     OLX_SOURCE,
-)
-from real_estate.downloaders.target import (
-    DownloadRefused,
-    DownloadRetry,
-    TargetDownloader,
+    SCRAPY_SETTINGS_MODULE,
 )
 from real_estate.events import ListingFetch
 from real_estate.repositories.fetch_jobs import FetchJob, FetchJobRepository
+from real_estate.target import DownloadRefused, DownloadRetry, TargetResponse
 
 logger = logging.getLogger(__name__)
 
@@ -44,11 +37,11 @@ class ListingScraper:
         self,
         jobs: FetchJobRepository,
         storage: BronzeStorage,
-        downloader: TargetDownloader,
+        fetch: Callable[[str], Awaitable[TargetResponse]],
     ):
         self._jobs = jobs
         self._storage = storage
-        self._downloader = downloader
+        self._fetch = fetch
 
     async def process(self, job_id: UUID) -> bool:
         """Return whether the delivery can be acknowledged instead of dead-lettered."""
@@ -72,7 +65,7 @@ class ListingScraper:
             if not await self._storage.exists(job):
                 if job.attempts > LISTING_MAX_ATTEMPTS:
                     raise DownloadRefused("listing attempts exhausted")
-                response = await self._downloader.fetch(job.url)
+                response = await self._fetch(job.url)
                 snapshot = ListingSnapshot.from_response(job, response)
                 await self._storage.put_once(job, snapshot)
         except (DownloadRefused, InvalidSnapshot) as exc:
@@ -141,41 +134,30 @@ async def consume(queue: AbstractQueue, scraper: ListingScraper) -> None:
                 await message.reject(requeue=False)
 
 
-async def run_from_cli() -> None:
-    engine = create_async_engine(database_url())
-    jobs = FetchJobRepository(engine)
-    try:
-        async with (
-            jobs.source_worker(OLX_SOURCE),
-            await connect_broker() as broker,
-            AsyncSession(
-                headers={"User-Agent": LISTING_USER_AGENT}, default_headers=False
-            ) as http,
-        ):
-            with closing(bronze_client()) as s3:
-                bucket = environ["S3_BUCKET"]
-                await asyncio.to_thread(wait_for_bronze, s3, bucket)
-                channel = await broker.channel()
-                await channel.set_qos(prefetch_count=1)
-                queue = await channel.get_queue(LISTING_FETCH_ROUTING_KEY, ensure=True)
-                scraper = ListingScraper(
-                    jobs, BronzeStorage(s3, bucket), TargetDownloader(http)
-                )
-                await consume(queue, scraper)
-    finally:
-        await engine.dispose()
+def main() -> int:
+    from real_estate.spiders.olx_target import OlxTargetSpider
 
-
-def main() -> None:
     argparse.ArgumentParser(
-        description="Consume OLX listing fetch jobs into Bronze."
+        description="Crawl OLX listing fetch jobs into Bronze."
     ).parse_args()
-    logging.basicConfig(level=logging.INFO)
-    try:
-        asyncio.run(run_from_cli())
-    except KeyboardInterrupt:
-        logger.info("Listing scraper stopped.")
+    environ.setdefault("SCRAPY_SETTINGS_MODULE", SCRAPY_SETTINGS_MODULE)
+    process = CrawlerProcess(get_project_settings())
+    crawler = process.create_crawler(OlxTargetSpider)
+    deferred = process.crawl(crawler)
+    failed = []
+
+    def record_failure(failure):
+        failed.append(failure)
+        logger.error("listing_spider_start_failed: %s", failure.value)
+
+    deferred.addErrback(record_failure)
+    process.start()
+    return int(
+        bool(
+            failed or (crawler.stats and crawler.stats.get_value("finish_reason_error"))
+        )
+    )
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

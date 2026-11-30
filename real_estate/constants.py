@@ -65,3 +65,6 @@ LISTING_USER_AGENT = "RealEstateDiscovery/0.1"
 LISTING_ROBOTS_CACHE_SECONDS = 3600
 LISTING_RETRY_HTTP_STATUSES = frozenset({408, 429})
 LISTING_REDIRECT_HTTP_STATUSES = frozenset({301, 302, 303, 307, 308})
+
+OLX_TARGET_SPIDER_NAME = "olx_target"
+STANDARD_CURL_DOWNLOAD_HANDLER = "real_estate.downloaders.curl.StandardCurlDownloadHandler"

@@ -96,10 +96,10 @@ uv run --locked python -m unittest discover -s tests
 
 ```bash
 docker compose run --build --rm bootstrap real-estate-outbox --watch
-docker compose run --rm bootstrap real-estate-listing-scraper
+docker compose run --rm bootstrap scrapy crawl olx_target
 ```
 
-Publisher надсилає `listing.fetch` і `bronze.ready`. Worker обробляє одну задачу за раз для OLX і резервує її в PostgreSQL. HTML або JSON із метаданими записується в `bronze` за ключем `olx/listings/<capture_id>.json.gz`. Поле `body_base64` зберігає байти тіла, а `media_urls` містить доступні посилання з метаданих Open Graph. Після запису worker в одній транзакції змінює статус на `captured` і створює `bronze.ready`.
+Команда `real-estate-listing-scraper` запускає той самий Scrapy spider `olx_target`. Publisher надсилає `listing.fetch` і `bronze.ready`. Spider обробляє одну задачу за раз для OLX і резервує її в PostgreSQL. HTML або JSON із метаданими записується в `bronze` за ключем `olx/listings/<capture_id>.json.gz`. Поле `body_base64` зберігає байти тіла, а `media_urls` містить доступні посилання з метаданих Open Graph. Після запису worker в одній транзакції змінює статус на `captured` і створює `bronze.ready`.
 
 Тимчасові помилки повторюються з backoff, а повідомлення вичерпаної задачі потрапляє в `listing.fetch.dlq`. Якщо процес зупиниться після запису знімка, повторна доставка використовує той самий `capture_id` і вже збережений об’єкт. Відповіді HTTP 403, 404 і 410 мають окремі значення `outcome` у знімку.
 

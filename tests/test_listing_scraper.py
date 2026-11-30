@@ -4,30 +4,26 @@ import gzip
 import unittest
 from contextlib import closing
 from os import environ
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 from botocore.exceptions import ClientError
-from curl_cffi.requests import Headers
 from pamqp.commands import Basic
+from scrapy.http import Response
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from infra.connections import bronze_client
 from real_estate.bronze import BronzeStorage, ListingSnapshot, bronze_key
 from real_estate.constants import BRONZE_READY_ROUTING_KEY, OLX_SOURCE
-from real_estate.downloaders.target import (
-    DownloadRefused,
-    TargetDownloader,
-    TargetResponse,
-)
 from real_estate.events import ListingFetch
 from real_estate.listing_scraper import ListingScraper, consume, retry_delay
 from real_estate.outbox import publish_next
 from real_estate.repositories.discovery import DiscoveryRepository
 from real_estate.repositories.fetch_jobs import FetchJob, FetchJobRepository
 from real_estate.repositories.outbox import OutboxRepository
+from real_estate.spiders.olx_target import OlxTargetSpider
+from real_estate.target import DownloadRefused, TargetResponse
 
 LISTING_URL = "https://www.olx.ua/d/uk/obyavlenie/test-ID11c14p.html"
 BODY = b'<html><meta property="og:image" content="/photo.jpg"></html>'
@@ -61,34 +57,29 @@ class MemoryS3:
 
 
 class ListingTargetTests(unittest.IsolatedAsyncioTestCase):
-    @patch("real_estate.downloaders.target.LISTING_REQUEST_DELAY_SECONDS", 0)
     async def test_respects_robots_and_does_not_follow_non_listing_redirect(self):
-        calls = []
-
-        async def get(url, **kwargs):
-            calls.append(url)
-            kwargs["content_callback"](
-                b"User-agent: *\nDisallow: /*blocked-ID\n"
-                if url.endswith("robots.txt")
-                else b""
-            )
-            headers = (
-                {}
-                if url.endswith("robots.txt")
-                else {"Location": "https://example.invalid/"}
-            )
-            return SimpleNamespace(
-                url=url,
-                status_code=200 if url.endswith("robots.txt") else 302,
-                headers=Headers(headers),
+        async def download(request):
+            if request.url.endswith("robots.txt"):
+                return Response(
+                    request.url, body=b"User-agent: *\nDisallow: /*blocked-ID\n"
+                )
+            return Response(
+                request.url,
+                status=302,
+                headers={"Location": "https://example.invalid/"},
             )
 
-        downloader = TargetDownloader(Mock(get=get))
-        response = await downloader.fetch(LISTING_URL)
+        spider = OlxTargetSpider()
+        engine = Mock(download_async=AsyncMock(side_effect=download))
+        spider.crawler = Mock(engine=engine)
+        response = await spider.fetch(LISTING_URL)
         self.assertEqual(response.status, 302)
         with self.assertRaises(DownloadRefused):
-            await downloader.fetch(LISTING_URL.replace("test-ID", "blocked-ID"))
-        self.assertEqual(calls, ["https://www.olx.ua/robots.txt", LISTING_URL])
+            await spider.fetch(LISTING_URL.replace("test-ID", "blocked-ID"))
+        self.assertEqual(
+            [entry.args[0].url for entry in engine.download_async.await_args_list],
+            ["https://www.olx.ua/robots.txt", LISTING_URL],
+        )
 
     async def test_conditional_put_preserves_original_bytes(self):
         client = MemoryS3()
@@ -150,7 +141,7 @@ class ListingWorkerTests(unittest.IsolatedAsyncioTestCase):
         )
         await storage.put_once(claimed, snapshot)
         downloader = Mock(fetch=AsyncMock())
-        scraper = ListingScraper(jobs, storage, downloader)
+        scraper = ListingScraper(jobs, storage, downloader.fetch)
         self.assertTrue(await scraper.process(job_id))
         self.assertTrue(await scraper.process(job_id))
         downloader.fetch.assert_not_awaited()

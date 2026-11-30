@@ -88,3 +88,19 @@ class CurlDownloadHandler(BaseDownloadHandler):
 
     async def close(self) -> None:
         await self.session.close()
+
+
+class StandardCurlDownloadHandler(CurlDownloadHandler):
+    @classmethod
+    def from_crawler(cls, crawler: Crawler) -> "StandardCurlDownloadHandler":
+        from curl_cffi import CurlOpt
+
+        return cls(
+            crawler,
+            AsyncSession(
+                allow_redirects=False,
+                default_headers=False,
+                discard_cookies=True,
+                curl_options={CurlOpt.HTTP_CONTENT_DECODING: 0},
+            ),
+        )
