@@ -28,16 +28,6 @@ class CurlDownloadHandler(BaseDownloadHandler):
 
     @classmethod
     def from_crawler(cls, crawler: Crawler) -> "CurlDownloadHandler":
-        if crawler.settings.getbool("STANDARD_HTTP_TRANSPORT"):
-            return cls(
-                crawler,
-                AsyncSession(
-                    allow_redirects=False,
-                    default_headers=False,
-                    discard_cookies=True,
-                    curl_options={CurlOpt.HTTP_CONTENT_DECODING: 0},
-                ),
-            )
         session = AsyncSession(
             impersonate="firefox",
             default_headers=True,
@@ -66,9 +56,6 @@ class CurlDownloadHandler(BaseDownloadHandler):
                 method=request.method,
                 url=request.url,
                 data=request.body or None,
-                headers=request.headers.to_tuple_list()
-                if not self.session.impersonate
-                else None,
                 timeout=request.meta.get("download_timeout", self.timeout),
                 accept_encoding=None,
                 content_callback=append_chunk,
