@@ -5,13 +5,13 @@ from uuid import UUID, uuid4
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from infra.connections import database_url
-from real_estate.repositories.fetch_jobs import FetchJobRepository
+from real_estate.repositories.listing_schedule import ListingScheduleRepository
 
 
 async def schedule(run_id: UUID) -> int:
     engine = create_async_engine(database_url())
     try:
-        return await FetchJobRepository(engine).schedule(run_id)
+        return await ListingScheduleRepository(engine).schedule(run_id)
     finally:
         await engine.dispose()
 

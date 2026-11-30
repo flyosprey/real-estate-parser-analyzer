@@ -1,37 +1,25 @@
-import argparse
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from os import environ
 from uuid import UUID
 
-from aio_pika.abc import AbstractQueue
 from botocore.exceptions import BotoCoreError, ClientError
-from pydantic import ValidationError
-from scrapy.crawler import CrawlerProcess
-from scrapy.utils.project import get_project_settings
 
-from real_estate.bronze import (
-    BronzeStorage,
-    InvalidSnapshot,
-    bronze_key,
-)
+from real_estate.bronze import BronzeStorage, InvalidSnapshot, bronze_key
 from real_estate.constants import (
     LISTING_LEASE_SECONDS,
     LISTING_MAX_ATTEMPTS,
     LISTING_RETRY_BASE_SECONDS,
     LISTING_RETRY_MAX_SECONDS,
     OLX_SOURCE,
-    SCRAPY_SETTINGS_MODULE,
 )
-from real_estate.events import ListingFetch
 from real_estate.repositories.fetch_jobs import FetchJob, FetchJobRepository
 from real_estate.target import DownloadRefused, DownloadRetry, TargetResponse
 
 logger = logging.getLogger(__name__)
 
 
-class ListingScraper:
+class ListingJobProcessor:
     def __init__(
         self,
         jobs: FetchJobRepository,
@@ -51,7 +39,6 @@ class ListingScraper:
             if job is not None:
                 await self._process_claim(job)
                 continue
-
             state = await self._jobs.state(job_id)
             if state is None or state.status == "failed":
                 return False
@@ -63,9 +50,11 @@ class ListingScraper:
         try:
             if job.source != OLX_SOURCE:
                 raise DownloadRefused(f"Unsupported source: {job.source!r}")
+
             if not await self._storage.exists(job):
                 if job.attempts > LISTING_MAX_ATTEMPTS:
                     raise DownloadRefused("listing attempts exhausted")
+
                 response = await self._fetch(job.url)
                 await self._persist(job, response)
         except (DownloadRefused, InvalidSnapshot) as exc:
@@ -115,49 +104,3 @@ def retry_delay(attempts: int, retry_after: int | None = None) -> int | None:
     ):
         return None
     return max(LISTING_RETRY_BASE_SECONDS * 2 ** (attempts - 1), retry_after or 0)
-
-
-async def consume(queue: AbstractQueue, scraper: ListingScraper) -> None:
-    async with queue.iterator() as messages:
-        async for message in messages:
-            try:
-                event = ListingFetch.model_validate_json(message.body)
-            except ValidationError:
-                logger.warning(
-                    "invalid listing.fetch message id=%s", message.message_id
-                )
-                await message.reject(requeue=False)
-                continue
-            if await scraper.process(event.job_id):
-                await message.ack()
-            else:
-                await message.reject(requeue=False)
-
-
-def main() -> int:
-    from real_estate.spiders.olx_target import OlxTargetSpider
-
-    argparse.ArgumentParser(
-        description="Crawl OLX listing fetch jobs into Bronze."
-    ).parse_args()
-    environ.setdefault("SCRAPY_SETTINGS_MODULE", SCRAPY_SETTINGS_MODULE)
-    process = CrawlerProcess(get_project_settings())
-    crawler = process.create_crawler(OlxTargetSpider)
-    deferred = process.crawl(crawler)
-    failed = []
-
-    def record_failure(failure):
-        failed.append(failure)
-        logger.error("listing_spider_start_failed: %s", failure.value)
-
-    deferred.addErrback(record_failure)
-    process.start()
-    return int(
-        bool(
-            failed or (crawler.stats and crawler.stats.get_value("finish_reason_error"))
-        )
-    )
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

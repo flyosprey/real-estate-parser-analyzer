@@ -66,4 +66,5 @@ LISTING_RETRY_HTTP_STATUSES = frozenset({408, 429})
 LISTING_REDIRECT_HTTP_STATUSES = frozenset({301, 302, 303, 307, 308})
 
 OLX_TARGET_SPIDER_NAME = "olx_target"
+TARGET_SNAPSHOT_PIPELINE = "real_estate.pipelines.target.TargetSnapshotPipeline"
 TARGET_BRONZE_PIPELINE = "real_estate.pipelines.target.TargetBronzePipeline"

@@ -103,7 +103,7 @@ docker compose run --rm bootstrap scrapy crawl olx_target
 docker compose run --rm bootstrap real-estate-listing-schedule
 ```
 
-Команда `real-estate-listing-scraper` запускає той самий Scrapy spider `olx_target`. Publisher надсилає `listing.fetch` і `bronze.ready`. Spider обробляє одну задачу за раз для OLX і резервує її в PostgreSQL. Target Item Pipeline формує знімок із метаданими й записує HTML або JSON в `bronze` за ключем `olx/listings/<capture_id>.json.gz`. Поле `body_base64` зберігає байти тіла, а `media_urls` містить доступні посилання з метаданих Open Graph. Після успішного завершення pipeline worker в одній транзакції змінює статус на `captured` і створює `bronze.ready`.
+Команда `real-estate-listing-scraper` запускає той самий Scrapy spider `olx_target`. Publisher надсилає `listing.fetch` і `bronze.ready`. Consumer отримує повідомлення, а processor обробляє одну задачу за раз для OLX і резервує її в PostgreSQL. Перший Target Item Pipeline формує знімок із метаданими, другий записує його в `bronze` за ключем `olx/listings/<capture_id>.json.gz`. Поле `body_base64` зберігає байти тіла HTML або JSON, а `media_urls` містить доступні посилання з метаданих Open Graph. Після успішного завершення обох pipeline processor в одній транзакції змінює статус на `captured` і створює `bronze.ready`.
 
 Тимчасові помилки повторюються з backoff, а повідомлення вичерпаної задачі потрапляє в `listing.fetch.dlq`. Якщо процес зупиниться після запису знімка, повторна доставка використовує той самий `capture_id` і вже збережений об’єкт. Відповіді HTTP 403, 404 і 410 мають окремі значення `outcome` у знімку.
 

@@ -1,11 +1,13 @@
+import argparse
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import closing
 from os import environ
 from urllib.parse import urljoin
-
 from curl_cffi.requests.exceptions import RequestException
 from scrapy import Request, Spider
+from scrapy.crawler import CrawlerProcess
 from scrapy.exceptions import (
     DownloadCancelledError,
     DownloadFailedError,
@@ -13,6 +15,7 @@ from scrapy.exceptions import (
     IgnoreRequest,
 )
 from scrapy.http import Response
+from scrapy.utils.project import get_project_settings
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from infra.bootstrap import wait_for_bronze
@@ -27,10 +30,13 @@ from real_estate.constants import (
     OLX_DOMAIN,
     OLX_SOURCE,
     OLX_TARGET_SPIDER_NAME,
+    SCRAPY_SETTINGS_MODULE,
 )
-from real_estate.listing_scraper import ListingScraper, consume
+from real_estate.listing_consumer import ListingMessageConsumer
+from real_estate.listing_processor import ListingJobProcessor
 from real_estate.pipelines.target import TargetPage
 from real_estate.repositories.fetch_jobs import FetchJob, FetchJobRepository
+from real_estate.repositories.source_lock import SourceWorkerLock
 from real_estate.scrapy_settings import TargetSettings
 from real_estate.target import (
     DownloadRefused,
@@ -38,6 +44,8 @@ from real_estate.target import (
     TargetResponse,
     is_listing_url,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class OlxTargetSpider(Spider):
@@ -54,7 +62,10 @@ class OlxTargetSpider(Spider):
         engine = create_async_engine(database_url())
         jobs = FetchJobRepository(engine)
         try:
-            async with jobs.source_worker(OLX_SOURCE), await connect_broker() as broker:
+            async with (
+                SourceWorkerLock(engine).source_worker(OLX_SOURCE),
+                await connect_broker() as broker,
+            ):
                 with closing(bronze_client()) as s3:
                     bucket = environ["S3_BUCKET"]
                     await asyncio.to_thread(wait_for_bronze, s3, bucket)
@@ -64,10 +75,10 @@ class OlxTargetSpider(Spider):
                         LISTING_FETCH_ROUTING_KEY, ensure=True
                     )
                     self.bronze_storage = BronzeStorage(s3, bucket)
-                    scraper = ListingScraper(
+                    processor = ListingJobProcessor(
                         jobs, self.bronze_storage, self.fetch, self._persist
                     )
-                    await consume(queue, scraper)
+                    await ListingMessageConsumer(queue, processor).consume()
         finally:
             await engine.dispose()
 
@@ -136,3 +147,30 @@ class OlxTargetSpider(Spider):
     def _header(response: Response, name: str) -> str | None:
         value = response.headers.get(name)
         return value.decode("latin-1") if value is not None else None
+
+
+def main() -> int:
+    argparse.ArgumentParser(
+        description="Crawl OLX listing fetch jobs into Bronze."
+    ).parse_args()
+    environ.setdefault("SCRAPY_SETTINGS_MODULE", SCRAPY_SETTINGS_MODULE)
+    process = CrawlerProcess(get_project_settings())
+    crawler = process.create_crawler(OlxTargetSpider)
+    deferred = process.crawl(crawler)
+    failed = []
+
+    def record_failure(failure):
+        failed.append(failure)
+        logger.error("listing_spider_start_failed: %s", failure.value)
+
+    deferred.addErrback(record_failure)
+    process.start()
+    return int(
+        bool(
+            failed or (crawler.stats and crawler.stats.get_value("finish_reason_error"))
+        )
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

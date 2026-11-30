@@ -21,6 +21,7 @@ from real_estate.constants import (
     LISTING_REQUEST_TIMEOUT_SECONDS,
     LISTING_USER_AGENT,
     TARGET_BRONZE_PIPELINE,
+    TARGET_SNAPSHOT_PIPELINE,
 )
 
 
@@ -66,7 +67,10 @@ class TargetSettings(BaseModel):
     model_config = ScrapySettings.model_config
 
     item_pipelines: dict[str, int] = Field(
-        default_factory=lambda: {TARGET_BRONZE_PIPELINE: 300}
+        default_factory=lambda: {
+            TARGET_SNAPSHOT_PIPELINE: 300,
+            TARGET_BRONZE_PIPELINE: 400,
+        }
     )
     standard_http_transport: bool = True
     robotstxt_obey: bool = True
