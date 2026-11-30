@@ -18,6 +18,8 @@ dependencies = [
 [project.scripts]
 real-estate-discovery = "real_estate.discovery:main"
 real-estate-outbox = "real_estate.outbox:main"
+real-estate-listing-scraper = "real_estate.listing_scraper:main"
+real-estate-listing-schedule = "real_estate.listing_schedule:main"
 
 [build-system]
 requires = ["hatchling>=1.27,<2"]

@@ -9,9 +9,6 @@ from twisted.python.failure import Failure
 from real_estate.constants import (
     DISCOVERY_DEFAULT_MAX_PAGES,
     DISCOVERY_FIRST_PAGE,
-    DISCOVERY_LINKS_STAT,
-    DISCOVERY_PAGES_STAT,
-    DISCOVERY_REQUEST_ERRORS_STAT,
     OLX_ALLOWED_HOSTS,
     OLX_ALLOWED_SCHEMES,
     OLX_CANONICAL_HOST,
@@ -27,6 +24,7 @@ from real_estate.constants import (
 )
 from real_estate.items import DiscoveryPage
 from real_estate.scrapy_settings import DiscoverySettings
+from real_estate.signals import discovery_page_parsed, discovery_request_failed
 
 
 def olx_url(url: str) -> bool:
@@ -109,14 +107,14 @@ class OlxDiscoverySpider(Spider):
     def parse(
         self, response: HtmlResponse, page: int = DISCOVERY_FIRST_PAGE
     ) -> Iterator[DiscoveryPage | Request]:
-        stats = self.crawler.stats
         listings: dict[str, str] = {}
         links = list(listing_links(response))
         for key, url in links:
             listings.setdefault(key, url)
 
-        stats.inc_value(DISCOVERY_PAGES_STAT)
-        stats.inc_value(DISCOVERY_LINKS_STAT, len(links))
+        self.crawler.signals.send_catch_log(
+            signal=discovery_page_parsed, link_count=len(links)
+        )
         if listings:
             yield DiscoveryPage(
                 run_id=self.run_id,
@@ -140,7 +138,7 @@ class OlxDiscoverySpider(Spider):
                 )
 
     def page_error(self, failure: Failure) -> None:
-        self.crawler.stats.inc_value(DISCOVERY_REQUEST_ERRORS_STAT)
+        self.crawler.signals.send_catch_log(signal=discovery_request_failed)
         response = getattr(failure.value, "response", None)
         self.logger.error(
             "run_id=%s page=%s status=%s error=%s",

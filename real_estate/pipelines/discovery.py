@@ -1,38 +1,44 @@
+from collections.abc import Awaitable, Callable
+
 from scrapy.crawler import Crawler
-from scrapy.statscollectors import StatsCollector
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from scrapy.signalmanager import SignalManager
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from infra.connections import database_url
-from real_estate.constants import (
-    DISCOVERY_DUPLICATES_STAT,
-    DISCOVERY_JOBS_STAT,
-    DISCOVERY_PERSISTENCE_ERRORS_STAT,
-)
 from real_estate.items import DiscoveryPage
 from real_estate.repositories.discovery import DiscoveryRepository
+from real_estate.signals import discovery_page_persisted, discovery_page_write_failed
 
 
 class DiscoveryRegistryPipeline:
-    def __init__(self, engine: AsyncEngine, stats_collector: StatsCollector):
-        self.engine = engine
-        self.repository = DiscoveryRepository(engine)
-        self.stats_collector = stats_collector
+    def __init__(
+        self,
+        repository: DiscoveryRepository,
+        signals: SignalManager,
+        dispose: Callable[[], Awaitable[None]],
+    ):
+        self._dispose = dispose
+        self.repository = repository
+        self.signals = signals
 
     @classmethod
     def from_crawler(cls, crawler: Crawler) -> "DiscoveryRegistryPipeline":
-        assert crawler.stats is not None
-        return cls(create_async_engine(database_url()), crawler.stats)
+        engine = create_async_engine(database_url())
+        return cls(DiscoveryRepository(engine), crawler.signals, engine.dispose)
 
     async def process_item(self, item: DiscoveryPage) -> DiscoveryPage:
         try:
-            new_jobs = await self.repository.register_page(item.run_id, item.listings)
+            stored_targets = await self.repository.upsert_targets(item.listings)
         except Exception:
-            self.stats_collector.inc_value(DISCOVERY_PERSISTENCE_ERRORS_STAT)
+            self.signals.send_catch_log(signal=discovery_page_write_failed)
             raise
 
-        self.stats_collector.inc_value(DISCOVERY_JOBS_STAT, new_jobs)
-        self.stats_collector.inc_value(DISCOVERY_DUPLICATES_STAT, item.link_count - new_jobs)
+        self.signals.send_catch_log(
+            signal=discovery_page_persisted,
+            link_count=item.link_count,
+            stored_targets=stored_targets,
+        )
         return item
 
     async def close_spider(self) -> None:
-        await self.engine.dispose()
+        await self._dispose()
