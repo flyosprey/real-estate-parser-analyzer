@@ -7,7 +7,7 @@
 | Крок | Робота | Критерій приймання |
 |---|---|---|
 | 1 | Локальна інфраструктура. PostgreSQL/PostGIS, RabbitMQ, SeaweedFS mini, Alembic та bootstrap | Повторний bootstrap успішний. Запис PostgreSQL, черги й персистентне повідомлення RabbitMQ та об’єкт у `bronze` переживають перевідтворення контейнерів |
-| 2 | OLX Discovery, реєстр URL і outbox publisher | Дублі у видачах і повтор із тим самим `run_id` дають одну задачу й одну подію на оголошення. Новий запуск дає нову задачу. Publisher позначає подію після підтвердженої доставки в потрібну чергу |
+| 2 | OLX Discovery, реєстр URL і outbox publisher | Discovery записує URL. Планувальник створює задачі та події для доступних URL. Publisher позначає подію після підтвердженої доставки в потрібну чергу |
 | 3 | Listing Scraper і Bronze | Стабільний `capture_id`, один знімок за паралельних умовних PUT, відновлення після збою між записом у S3 та комітом PostgreSQL |
 | 4 | Normalizer, Silver і replay | Дубль повідомлення дає одне спостереження. Старий знімок зберігається в історії. Поточний стан визначає новіший `observed_at` |
 | 5 | Перша вибірка й оцінка якості | Перевірити заповнення полів, точність географії, класифікацію будинків і характеристики з кількома джерелами. На основі вибірки визначити вимоги до Analyzer |
@@ -46,11 +46,10 @@ Bootstrap запускає `alembic upgrade head`, оголошує довгов
 
 ## OLX Discovery
 
-Після запуску інфраструктури й bootstrap збери до трьох сторінок видачі про продаж будинків у Вінниці, а потім відправ накопичені outbox-події в RabbitMQ.
+Після запуску інфраструктури й bootstrap збери до трьох сторінок видачі про продаж будинків у Вінниці.
 
 ```bash
 docker compose run --build --rm bootstrap real-estate-discovery --max-pages 3
-docker compose run --rm bootstrap real-estate-outbox
 ```
 
 ### Структура Scrapy-проєкту
@@ -66,7 +65,6 @@ Discovery завантажує HTTP і HTTPS через `curl_cffi`. Scrapy ке
 
 ```bash
 uv run --locked --env-file .env real-estate-discovery --max-pages 3
-uv run --locked --env-file .env real-estate-outbox
 ```
 
 З кореня репозиторію доступні й стандартні команди Scrapy.
@@ -80,7 +78,7 @@ uv run --locked --env-file .env scrapy crawl olx_discovery -a max_pages=1
 
 Для додаткових населених пунктів передай `--url` для кожної видачі OLX. Якщо передано хоча б один `--url`, використовуються лише передані видачі. Параметр `--max-pages` застосовується окремо до кожної видачі. За замовчуванням використовується [видача Вінниці](https://www.olx.ua/uk/nedvizhimost/doma/prodazha-domov/vinnitsa/). Discovery збирає всі типи будинків і не визначає відстань за назвою видачі.
 
-Discovery виводить `run_id` на початку запуску. Передай його через `--run-id`, щоб повторити перерваний запуск без дублювання задач. Spider формує один batch з оголошеннями на сторінку. Scrapy Item Pipeline записує batch, створює задачі й додає outbox-події в одній транзакції PostgreSQL. Помилка запису враховується в підсумку й дає ненульовий код виходу. Новий запуск без явного ID створює нові задачі для повторного збору. Підсумок містить кількість сторінок, посилань, задач, дублів і помилок.
+Discovery записує URL через Item Pipeline у `crawl.targets`. Його `run_id` ідентифікує запуск збору URL. Підсумок містить сторінки, посилання, оброблені URL, дублі в межах сторінки й помилки. Заплановані задачі рахуються окремою командою.
 
 Publisher за замовчуванням обробляє поточний backlog. Команда `docker compose run --rm bootstrap real-estate-outbox --watch` залишає його працювати з секундним інтервалом очікування при порожній черзі. Публікація використовує стабільний `event_id`, персистентні повідомлення й підтвердження RabbitMQ. Втрата підтвердження або збій після підтвердження й до коміту може спричинити повторну доставку того самого `event_id`.
 
@@ -92,14 +90,20 @@ uv run --locked python -m unittest discover -s tests
 
 ## Listing Scraper
 
-Після bootstrap і Discovery запусти publisher та worker в окремих терміналах.
+Після bootstrap і Discovery запусти publisher і Target spider в окремих терміналах.
 
 ```bash
 docker compose run --build --rm bootstrap real-estate-outbox --watch
 docker compose run --rm bootstrap scrapy crawl olx_target
 ```
 
-Команда `real-estate-listing-scraper` запускає той самий Scrapy spider `olx_target`. Publisher надсилає `listing.fetch` і `bronze.ready`. Spider обробляє одну задачу за раз для OLX і резервує її в PostgreSQL. HTML або JSON із метаданими записується в `bronze` за ключем `olx/listings/<capture_id>.json.gz`. Поле `body_base64` зберігає байти тіла, а `media_urls` містить доступні посилання з метаданих Open Graph. Після запису worker в одній транзакції змінює статус на `captured` і створює `bronze.ready`.
+У cron запускай команду нижче з кореня репозиторію. Вона читає URL з `crawl.targets` і в одній транзакції створює `crawl.fetch_jobs` та outbox-події `listing.fetch`. Вже активні задачі пропускаються. Для повтору того самого запуску передай `--run-id` зі значенням із логу `listing_scheduled`.
+
+```bash
+docker compose run --rm bootstrap real-estate-listing-schedule
+```
+
+Команда `real-estate-listing-scraper` запускає той самий Scrapy spider `olx_target`. Publisher надсилає `listing.fetch` і `bronze.ready`. Spider обробляє одну задачу за раз для OLX і резервує її в PostgreSQL. Target Item Pipeline формує знімок із метаданими й записує HTML або JSON в `bronze` за ключем `olx/listings/<capture_id>.json.gz`. Поле `body_base64` зберігає байти тіла, а `media_urls` містить доступні посилання з метаданих Open Graph. Після успішного завершення pipeline worker в одній транзакції змінює статус на `captured` і створює `bronze.ready`.
 
 Тимчасові помилки повторюються з backoff, а повідомлення вичерпаної задачі потрапляє в `listing.fetch.dlq`. Якщо процес зупиниться після запису знімка, повторна доставка використовує той самий `capture_id` і вже збережений об’єкт. Відповіді HTTP 403, 404 і 410 мають окремі значення `outcome` у знімку.
 

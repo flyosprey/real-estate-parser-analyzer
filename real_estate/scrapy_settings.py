@@ -20,7 +20,7 @@ from real_estate.constants import (
     LISTING_REQUEST_DELAY_SECONDS,
     LISTING_REQUEST_TIMEOUT_SECONDS,
     LISTING_USER_AGENT,
-    STANDARD_CURL_DOWNLOAD_HANDLER,
+    TARGET_BRONZE_PIPELINE,
 )
 
 
@@ -65,13 +65,11 @@ class DiscoverySettings(BaseModel):
 class TargetSettings(BaseModel):
     model_config = ScrapySettings.model_config
 
-    download_handlers: dict[str, str] = Field(
-        default_factory=lambda: dict.fromkeys(
-            ("http", "https"), STANDARD_CURL_DOWNLOAD_HANDLER
-        )
+    item_pipelines: dict[str, int] = Field(
+        default_factory=lambda: {TARGET_BRONZE_PIPELINE: 300}
     )
-    # Target checks robots.txt itself so an unreadable policy blocks collection.
-    robotstxt_obey: bool = False
+    standard_http_transport: bool = True
+    robotstxt_obey: bool = True
     redirect_enabled: bool = False
     metarefresh_enabled: bool = False
     retry_enabled: bool = False

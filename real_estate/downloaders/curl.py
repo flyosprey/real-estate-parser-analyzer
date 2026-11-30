@@ -1,7 +1,7 @@
 from io import BytesIO
 from time import monotonic
 
-from curl_cffi import CurlECode
+from curl_cffi import CurlECode, CurlOpt
 from curl_cffi.curl import CURL_WRITEFUNC_ERROR
 from curl_cffi.requests import AsyncSession
 from curl_cffi.requests.exceptions import ConnectionError as CurlConnectionError
@@ -28,6 +28,16 @@ class CurlDownloadHandler(BaseDownloadHandler):
 
     @classmethod
     def from_crawler(cls, crawler: Crawler) -> "CurlDownloadHandler":
+        if crawler.settings.getbool("STANDARD_HTTP_TRANSPORT"):
+            return cls(
+                crawler,
+                AsyncSession(
+                    allow_redirects=False,
+                    default_headers=False,
+                    discard_cookies=True,
+                    curl_options={CurlOpt.HTTP_CONTENT_DECODING: 0},
+                ),
+            )
         session = AsyncSession(
             impersonate="firefox",
             default_headers=True,
@@ -56,6 +66,9 @@ class CurlDownloadHandler(BaseDownloadHandler):
                 method=request.method,
                 url=request.url,
                 data=request.body or None,
+                headers=request.headers.to_tuple_list()
+                if not self.session.impersonate
+                else None,
                 timeout=request.meta.get("download_timeout", self.timeout),
                 accept_encoding=None,
                 content_callback=append_chunk,
@@ -88,19 +101,3 @@ class CurlDownloadHandler(BaseDownloadHandler):
 
     async def close(self) -> None:
         await self.session.close()
-
-
-class StandardCurlDownloadHandler(CurlDownloadHandler):
-    @classmethod
-    def from_crawler(cls, crawler: Crawler) -> "StandardCurlDownloadHandler":
-        from curl_cffi import CurlOpt
-
-        return cls(
-            crawler,
-            AsyncSession(
-                allow_redirects=False,
-                default_headers=False,
-                discard_cookies=True,
-                curl_options={CurlOpt.HTTP_CONTENT_DECODING: 0},
-            ),
-        )

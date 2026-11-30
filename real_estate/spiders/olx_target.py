@@ -2,8 +2,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import closing
 from os import environ
-from time import monotonic
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 
 from curl_cffi.requests.exceptions import RequestException
 from scrapy import Request, Spider
@@ -11,9 +10,9 @@ from scrapy.exceptions import (
     DownloadCancelledError,
     DownloadFailedError,
     DownloadTimeoutError,
+    IgnoreRequest,
 )
 from scrapy.http import Response
-from scrapy.robotstxt import ProtegoRobotParser
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from infra.bootstrap import wait_for_bronze
@@ -25,14 +24,13 @@ from real_estate.constants import (
     LISTING_REDIRECT_HTTP_STATUSES,
     LISTING_REQUEST_TIMEOUT_SECONDS,
     LISTING_RETRY_HTTP_STATUSES,
-    LISTING_ROBOTS_CACHE_SECONDS,
-    LISTING_USER_AGENT,
     OLX_DOMAIN,
     OLX_SOURCE,
     OLX_TARGET_SPIDER_NAME,
 )
 from real_estate.listing_scraper import ListingScraper, consume
-from real_estate.repositories.fetch_jobs import FetchJobRepository
+from real_estate.pipelines.target import TargetPage
+from real_estate.repositories.fetch_jobs import FetchJob, FetchJobRepository
 from real_estate.scrapy_settings import TargetSettings
 from real_estate.target import (
     DownloadRefused,
@@ -46,10 +44,6 @@ class OlxTargetSpider(Spider):
     name = OLX_TARGET_SPIDER_NAME
     allowed_domains = (OLX_DOMAIN,)
     custom_settings = TargetSettings().model_dump(by_alias=True)
-
-    def __init__(self):
-        super().__init__()
-        self._robots: dict[str, tuple[float, ProtegoRobotParser]] = {}
 
     async def start(self) -> AsyncIterator[object]:
         await self._consume_jobs()
@@ -69,8 +63,9 @@ class OlxTargetSpider(Spider):
                     queue = await channel.get_queue(
                         LISTING_FETCH_ROUTING_KEY, ensure=True
                     )
+                    self.bronze_storage = BronzeStorage(s3, bucket)
                     scraper = ListingScraper(
-                        jobs, BronzeStorage(s3, bucket), self.fetch
+                        jobs, self.bronze_storage, self.fetch, self._persist
                     )
                     await consume(queue, scraper)
         finally:
@@ -84,7 +79,6 @@ class OlxTargetSpider(Spider):
                         raise DownloadRefused(
                             "URL is outside the supported OLX listing paths"
                         )
-                    await self._check_robots(url)
                     response = await self._get(url)
                     location = self._header(response, "Location")
                     if (
@@ -111,32 +105,17 @@ class OlxTargetSpider(Spider):
             response.body,
         )
 
-    async def _check_robots(self, url: str) -> None:
-        host = urlsplit(url).netloc
-        cached = self._robots.get(host)
-        if cached is None or cached[0] <= monotonic():
-            response = await self._get(f"https://{host}/robots.txt")
-            if response.status in (404, 410):
-                rules = b""
-            elif 200 <= response.status < 300:
-                rules = response.body
-            else:
-                raise DownloadRefused(
-                    f"could not verify robots.txt (HTTP {response.status})"
-                )
-            cached = (
-                monotonic() + LISTING_ROBOTS_CACHE_SECONDS,
-                ProtegoRobotParser(rules, None),
-            )
-            self._robots[host] = cached
-        if not cached[1].allowed(url, LISTING_USER_AGENT):
-            raise DownloadRefused("listing blocked by robots.txt")
+    async def _persist(self, job: FetchJob, response: TargetResponse) -> None:
+        assert self.crawler.engine is not None
+        await self.crawler.engine.scraper.itemproc.process_item_async(
+            TargetPage(job, response)
+        )
 
     async def _get(self, url: str) -> Response:
         assert self.crawler.engine is not None
         try:
             response = await self.crawler.engine.download_async(Request(url))
-        except DownloadCancelledError as exc:
+        except (DownloadCancelledError, IgnoreRequest) as exc:
             raise DownloadRefused(str(exc)) from exc
         except (DownloadFailedError, RequestException) as exc:
             raise DownloadRetry(f"listing transport: {type(exc).__name__}") from exc

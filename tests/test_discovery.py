@@ -9,11 +9,11 @@ from scrapy.signalmanager import SignalManager
 
 from real_estate.constants import (
     DISCOVERY_DUPLICATES_STAT,
-    DISCOVERY_JOBS_STAT,
     DISCOVERY_LINKS_STAT,
     DISCOVERY_PAGES_STAT,
     DISCOVERY_PERSISTENCE_ERRORS_STAT,
     DISCOVERY_REQUEST_ERRORS_STAT,
+    DISCOVERY_TARGETS_STAT,
     VINNYTSIA_HOUSES,
 )
 from real_estate.extensions.discovery import DiscoverySummary
@@ -76,7 +76,7 @@ class DiscoveryPipelineTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.engine = Mock(dispose=AsyncMock())
         self.signals = Mock()
-        self.repository = Mock(register_page=AsyncMock())
+        self.repository = Mock(upsert_targets=AsyncMock())
         self.pipeline = DiscoveryRegistryPipeline(
             self.repository, self.signals, self.engine.dispose
         )
@@ -90,24 +90,20 @@ class DiscoveryPipelineTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_emits_persisted_signal_after_registration(self):
-        self.repository.register_page.return_value = 1
+        self.repository.upsert_targets.return_value = 1
         self.assertIs(await self.pipeline.process_item(self.item), self.item)
-        self.repository.register_page.assert_awaited_once_with(
-            self.item.run_id, self.item.listings
-        )
+        self.repository.upsert_targets.assert_awaited_once_with(self.item.listings)
         self.signals.send_catch_log.assert_called_once_with(
-            signal=discovery_page_persisted, link_count=2, new_jobs=1
+            signal=discovery_page_persisted, link_count=2, stored_targets=1
         )
         await self.pipeline.close_spider()
         self.engine.dispose.assert_awaited_once_with()
 
     async def test_records_failed_write_without_counting_jobs(self):
-        self.repository.register_page.side_effect = RuntimeError("write failed")
+        self.repository.upsert_targets.side_effect = RuntimeError("write failed")
         with self.assertRaisesRegex(RuntimeError, "write failed"):
             await self.pipeline.process_item(self.item)
-        self.repository.register_page.assert_awaited_once_with(
-            self.item.run_id, self.item.listings
-        )
+        self.repository.upsert_targets.assert_awaited_once_with(self.item.listings)
         self.signals.send_catch_log.assert_called_once_with(
             signal=discovery_page_write_failed
         )
@@ -122,7 +118,7 @@ class DiscoverySummaryTests(unittest.TestCase):
 
         manager.send_catch_log(signal=discovery_page_parsed, link_count=3)
         manager.send_catch_log(
-            signal=discovery_page_persisted, link_count=3, new_jobs=2
+            signal=discovery_page_persisted, link_count=3, stored_targets=2
         )
         manager.send_catch_log(signal=discovery_page_write_failed)
         manager.send_catch_log(signal=discovery_request_failed)
@@ -133,7 +129,7 @@ class DiscoverySummaryTests(unittest.TestCase):
             [
                 call(DISCOVERY_PAGES_STAT),
                 call(DISCOVERY_LINKS_STAT, 3),
-                call(DISCOVERY_JOBS_STAT, 2),
+                call(DISCOVERY_TARGETS_STAT, 2),
                 call(DISCOVERY_DUPLICATES_STAT, 1),
                 call(DISCOVERY_PERSISTENCE_ERRORS_STAT),
                 call(DISCOVERY_REQUEST_ERRORS_STAT),

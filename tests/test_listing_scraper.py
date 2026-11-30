@@ -57,28 +57,24 @@ class MemoryS3:
 
 
 class ListingTargetTests(unittest.IsolatedAsyncioTestCase):
-    async def test_respects_robots_and_does_not_follow_non_listing_redirect(self):
-        async def download(request):
-            if request.url.endswith("robots.txt"):
-                return Response(
-                    request.url, body=b"User-agent: *\nDisallow: /*blocked-ID\n"
-                )
-            return Response(
-                request.url,
-                status=302,
-                headers={"Location": "https://example.invalid/"},
-            )
-
+    async def test_does_not_follow_non_listing_redirect(self):
         spider = OlxTargetSpider()
-        engine = Mock(download_async=AsyncMock(side_effect=download))
+        engine = Mock(
+            download_async=AsyncMock(
+                return_value=Response(
+                    LISTING_URL,
+                    status=302,
+                    headers={"Location": "https://example.invalid/"},
+                )
+            )
+        )
         spider.crawler = Mock(engine=engine)
-        response = await spider.fetch(LISTING_URL)
-        self.assertEqual(response.status, 302)
+        self.assertEqual((await spider.fetch(LISTING_URL)).status, 302)
         with self.assertRaises(DownloadRefused):
-            await spider.fetch(LISTING_URL.replace("test-ID", "blocked-ID"))
+            await spider.fetch("https://example.invalid/")
         self.assertEqual(
             [entry.args[0].url for entry in engine.download_async.await_args_list],
-            ["https://www.olx.ua/robots.txt", LISTING_URL],
+            [LISTING_URL],
         )
 
     async def test_conditional_put_preserves_original_bytes(self):
@@ -141,7 +137,7 @@ class ListingWorkerTests(unittest.IsolatedAsyncioTestCase):
         )
         await storage.put_once(claimed, snapshot)
         downloader = Mock(fetch=AsyncMock())
-        scraper = ListingScraper(jobs, storage, downloader.fetch)
+        scraper = ListingScraper(jobs, storage, downloader.fetch, AsyncMock())
         self.assertTrue(await scraper.process(job_id))
         self.assertTrue(await scraper.process(job_id))
         downloader.fetch.assert_not_awaited()

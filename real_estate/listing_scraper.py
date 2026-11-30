@@ -14,7 +14,6 @@ from scrapy.utils.project import get_project_settings
 from real_estate.bronze import (
     BronzeStorage,
     InvalidSnapshot,
-    ListingSnapshot,
     bronze_key,
 )
 from real_estate.constants import (
@@ -38,10 +37,12 @@ class ListingScraper:
         jobs: FetchJobRepository,
         storage: BronzeStorage,
         fetch: Callable[[str], Awaitable[TargetResponse]],
+        persist: Callable[[FetchJob, TargetResponse], Awaitable[None]],
     ):
         self._jobs = jobs
         self._storage = storage
         self._fetch = fetch
+        self._persist = persist
 
     async def process(self, job_id: UUID) -> bool:
         """Return whether the delivery can be acknowledged instead of dead-lettered."""
@@ -66,8 +67,7 @@ class ListingScraper:
                 if job.attempts > LISTING_MAX_ATTEMPTS:
                     raise DownloadRefused("listing attempts exhausted")
                 response = await self._fetch(job.url)
-                snapshot = ListingSnapshot.from_response(job, response)
-                await self._storage.put_once(job, snapshot)
+                await self._persist(job, response)
         except (DownloadRefused, InvalidSnapshot) as exc:
             await self._record_failure(job, str(exc), None)
             return

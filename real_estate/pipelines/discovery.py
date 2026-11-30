@@ -28,7 +28,7 @@ class DiscoveryRegistryPipeline:
 
     async def process_item(self, item: DiscoveryPage) -> DiscoveryPage:
         try:
-            new_jobs = await self.repository.register_page(item.run_id, item.listings)
+            stored_targets = await self.repository.upsert_targets(item.listings)
         except Exception:
             self.signals.send_catch_log(signal=discovery_page_write_failed)
             raise
@@ -36,7 +36,7 @@ class DiscoveryRegistryPipeline:
         self.signals.send_catch_log(
             signal=discovery_page_persisted,
             link_count=item.link_count,
-            new_jobs=new_jobs,
+            stored_targets=stored_targets,
         )
         return item
 
